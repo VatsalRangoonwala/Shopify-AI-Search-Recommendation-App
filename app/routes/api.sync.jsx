@@ -2,7 +2,7 @@ import { authenticate } from "../shopify.server.js";
 import prisma from "../db.server.js";
 import { fetchProductsBatch } from "../services/product.service.js";
 import { productSyncQueue } from "../queues/queue.js";
-import { normalizeAIProduct } from "../services/ai.service.js";
+import { normalizeAIProduct, onboardStoreInAI } from "../services/ai.service.js";
 
 export const action = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
@@ -10,6 +10,28 @@ export const action = async ({ request }) => {
   const store = await prisma.store.findUnique({
     where: { shop: session.shop },
   });
+
+  if (!store) {
+    return Response.json(
+      { success: false, error: "Store not found" },
+      { status: 404 },
+    );
+  }
+
+  // Ensure store collection is initialized in AI engine before sync
+  try {
+    await onboardStoreInAI(session.shop, {});
+    console.log(`✅ Dedicated AI collection initialized for ${session.shop}`);
+  } catch (onboardError) {
+    console.error("AI store onboarding error:", onboardError);
+    return Response.json(
+      {
+        success: false,
+        error: `Onboarding failed: ${onboardError.message || "Failed to initialize AI engine"}`,
+      },
+      { status: 500 },
+    );
+  }
 
   // Create Sync Job
   const job = await prisma.syncJob.create({
@@ -19,14 +41,16 @@ export const action = async ({ request }) => {
     },
   });
 
-  const normaliedProductType = await prisma.normalizedValue.findUnique({
+  const normalizedRecord = await prisma.normalizedValue.findUnique({
     where: {
       storeId: store.id,
     },
-    select:{
-      productType:true
-    }
+    select: {
+      productType: true,
+    },
   });
+
+  const normalizedCategoryMap = normalizedRecord?.productType || null;
 
   let cursor = null;
   let total = 0;
@@ -35,14 +59,18 @@ export const action = async ({ request }) => {
     const { products, nextCursor, hasNextPage } = await fetchProductsBatch(
       admin,
       cursor,
-      normaliedProductType
+      normalizedCategoryMap,
     );
 
     total += products.length;
 
     const aiRes = [];
     for (const product of products) {
-      aiRes.push(normalizeAIProduct(product));
+      const normalizedAi = normalizeAIProduct(product);
+      if (normalizedAi) {
+        aiRes.push(normalizedAi);
+      }
+
       await productSyncQueue.add("product-sync", {
         product,
         shop: session.shop,
@@ -50,10 +78,13 @@ export const action = async ({ request }) => {
       });
     }
 
-    await productSyncQueue.add("ai-sync", {
-      aiRes,
-      shop: session.shop,
-    });
+    if (aiRes.length > 0) {
+      await productSyncQueue.add("ai-sync", {
+        aiRes,
+        shop: session.shop,
+        syncJobId: job.id,
+      });
+    }
 
     cursor = nextCursor;
 

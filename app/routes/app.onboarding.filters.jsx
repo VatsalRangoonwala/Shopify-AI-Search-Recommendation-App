@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useLoaderData } from "react-router";
 import {
   Card,
   Text,
@@ -9,35 +9,61 @@ import {
   InlineStack,
   Divider,
   Box,
+  Banner,
 } from "@shopify/polaris";
 import OnboardingLayout from "../components/onboarding/OnboardingLayout";
 import { requireOnboarding } from "../utils/onboarding-guard.js";
+import prisma from "../db.server.js";
 
 export const loader = async ({ request }) => {
-  await requireOnboarding(request);
-  return null;
+  const { store } = await requireOnboarding(request);
+
+  const filters = await prisma.filter.findMany({
+    where: { storeId: store.id },
+    orderBy: [{ label: "asc" }],
+  });
+
+  return { filters };
 };
 
 const Filters = () => {
   const navigate = useNavigate();
-  const [filters, setFilters] = useState([]);
+  const loaderData = useLoaderData();
+
+  const [filters, setFilters] = useState(() =>
+    (loaderData?.filters || []).map((f) => ({
+      id: f.id,
+      label: f.label,
+      description: `${f.source} - ${f.sourceField || ""}`,
+      checked: f.status === "selected",
+      enabled: f.status !== "disabled",
+    })),
+  );
   const [loading, setLoading] = useState(false);
   const [syncLoader, setSyncLoader] = useState(false);
+  const [error, setError] = useState(null);
 
   // 🔹 Step 1 + 2 combined
   const handleSyncFilters = async () => {
     try {
+      setError(null);
       setSyncLoader(true);
 
       // 1️⃣ Trigger background sync
-      await fetch("/api/onboarding/filters");
+      const syncRes = await fetch("/api/onboarding/filters");
+      if (!syncRes.ok) {
+        console.warn("Filters sync triggered with non-200 status");
+      }
 
       // 2️⃣ Fetch updated filters
       const res = await fetch("/api/admin/filters");
+      if (!res.ok) {
+        throw new Error(`Failed to fetch filters (HTTP ${res.status})`);
+      }
       const data = await res.json();
 
       // 3️⃣ Map API response to UI format
-      const formattedFilters = data.filters.map((f) => ({
+      const formattedFilters = (data.filters || []).map((f) => ({
         id: f.id,
         label: f.label,
         description: `${f.source} - ${f.sourceField || ""}`,
@@ -48,6 +74,7 @@ const Filters = () => {
       setFilters(formattedFilters);
     } catch (err) {
       console.error("Sync error:", err);
+      setError(err.message || "Failed to sync filters. Please try again.");
     } finally {
       setSyncLoader(false);
     }
@@ -61,17 +88,19 @@ const Filters = () => {
 
   const handleContinue = async () => {
     try {
+      setError(null);
       setLoading(true);
 
       // get selected filter IDs
       const selectedFilters = filters.filter((f) => f.checked).map((f) => f.id);
 
       if (selectedFilters.length === 0) {
-        alert("Please select at least one filter");
+        setError("Please select at least one filter before continuing.");
+        setLoading(false);
         return;
       }
 
-      await fetch("/api/admin/filters", {
+      const res = await fetch("/api/admin/filters", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -79,9 +108,21 @@ const Filters = () => {
         body: JSON.stringify({ filterIds: selectedFilters }),
       });
 
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.success) {
+        throw new Error(
+          data.error || `Failed to save filters (HTTP ${res.status})`,
+        );
+      }
+
       navigate("/app/onboarding/sorting");
-    } catch (error) {
-      console.error("Error saving filters:", error);
+    } catch (err) {
+      console.error("Error saving filters:", err);
+      setError(
+        err.message ||
+          "Something went wrong while saving filters. Please try again.",
+      );
     } finally {
       setLoading(false);
     }
@@ -100,6 +141,16 @@ const Filters = () => {
               experience.
             </Text>
           </BlockStack>
+
+          {error && (
+            <Banner
+              tone="critical"
+              title="Filter Configuration Failed"
+              onDismiss={() => setError(null)}
+            >
+              <p>{error}</p>
+            </Banner>
+          )}
 
           <Divider />
 
@@ -129,13 +180,20 @@ const Filters = () => {
           </BlockStack>
 
           <Box paddingBlockStart="200">
-            <Button
-              variant="primary"
-              loading={loading}
-              onClick={handleContinue}
-            >
-              Continue
-            </Button>
+            <InlineStack gap="300">
+              <Button
+                variant="primary"
+                loading={loading}
+                onClick={handleContinue}
+              >
+                Continue
+              </Button>
+              {error && (
+                <Button onClick={handleContinue} loading={loading}>
+                  Try Again
+                </Button>
+              )}
+            </InlineStack>
           </Box>
         </BlockStack>
       </Card>

@@ -10,6 +10,7 @@ import {
   Divider,
   RadioButton,
   Icon,
+  Banner,
 } from "@shopify/polaris";
 import { DragHandleIcon } from "@shopify/polaris-icons";
 import OnboardingLayout from "../components/onboarding/OnboardingLayout.jsx";
@@ -153,7 +154,6 @@ const SortableItem = ({
 const Sorting = () => {
   const navigate = useNavigate();
   const { sorting } = useLoaderData();
-  const fetcher = useFetcher();
   const [options, setOptions] = useState(() =>
     sorting.map((sort) => ({
       id: sort.name,
@@ -164,6 +164,8 @@ const Sorting = () => {
   const [defaultOption, setDefaultOption] = useState(
     () => sorting.find((sort) => sort.isActive)?.name ?? sorting[0]?.name,
   );
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     const nextOptions = sorting.map((sort) => ({
@@ -218,29 +220,46 @@ const Sorting = () => {
     }
   };
 
-  const handleSave = () => {
-    const payload = {
-      sortOrder: options.map((option) => option.id),
-      sortOptionsEnabled: Object.fromEntries(
-        options.map((option) => [option.id, option.enabled]),
-      ),
-      defaultSort: defaultOption,
-    };
+  const handleSave = async () => {
+    try {
+      setLoading(true);
+      setError(null);
 
-    fetcher.submit(
-      JSON.stringify(payload),
-      {
-        method: "post",
-        encType: "application/json",
-      },
-    );
-  };
+      const payload = {
+        sortOrder: options.map((option) => option.id),
+        sortOptionsEnabled: Object.fromEntries(
+          options.map((option) => [option.id, option.enabled]),
+        ),
+        defaultSort: defaultOption,
+      };
 
-  useEffect(() => {
-    if (fetcher.data?.success) {
+      const res = await fetch("/api/admin/sorting", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.success) {
+        throw new Error(
+          data.error || `Failed to save sorting options (HTTP ${res.status})`,
+        );
+      }
+
       navigate("/app/onboarding/storefront");
+    } catch (err) {
+      console.error("Save sorting error:", err);
+      setError(
+        err.message ||
+          "Something went wrong while saving sorting options. Please try again.",
+      );
+    } finally {
+      setLoading(false);
     }
-  }, [fetcher.data]);
+  };
 
   return (
     <OnboardingLayout currentStep={5}>
@@ -255,6 +274,16 @@ const Sorting = () => {
               priority.
             </Text>
           </BlockStack>
+
+          {error && (
+            <Banner
+              tone="critical"
+              title="Failed to save sorting options"
+              onDismiss={() => setError(null)}
+            >
+              <p>{error}</p>
+            </Banner>
+          )}
 
           <Divider />
 
@@ -287,13 +316,20 @@ const Sorting = () => {
           </Text>
 
           <Box paddingBlockStart="200">
-            <Button
-              variant="primary"
-              onClick={handleSave}
-              loading={fetcher.state === "submitting"}
-            >
-              Save & Continue
-            </Button>
+            <InlineStack gap="300">
+              <Button
+                variant="primary"
+                onClick={handleSave}
+                loading={loading}
+              >
+                Save & Continue
+              </Button>
+              {error && (
+                <Button onClick={handleSave} loading={loading}>
+                  Try Again
+                </Button>
+              )}
+            </InlineStack>
           </Box>
         </BlockStack>
       </Card>

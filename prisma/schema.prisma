@@ -175,7 +175,8 @@ model Event {
 model SyncJob {
   id            String   @id @default(cuid())
   storeId       String
-  status        String // pending | running | completed
+  status        String // pending | running | completed | failed
+  error         String?
   totalProducts Int      @default(0)
   processed     Int      @default(0)
   createdAt     DateTime @default(now())

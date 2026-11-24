@@ -189,9 +189,28 @@ export function resolveCanonicalValue(existingValues, newValue) {
 }
 
 export function normalizeProductType(productType, types) {
-  for (const [type, values] of Object.entries(types)) {
-    if (Array(values).includes(productType)) {
-      return type;
+  if (!productType || !types) return productType;
+  const groups =
+    types?.productType && typeof types.productType === "object"
+      ? types.productType
+      : types;
+  const target = String(productType).trim().toLowerCase();
+
+  for (const [canonicalType, values] of Object.entries(groups)) {
+    if (Array.isArray(values)) {
+      if (
+        values.some(
+          (v) =>
+            typeof v === "string" && v.trim().toLowerCase() === target,
+        )
+      ) {
+        return canonicalType;
+      }
+    } else if (
+      typeof values === "string" &&
+      values.trim().toLowerCase() === target
+    ) {
+      return canonicalType;
     }
   }
   return productType;
@@ -551,11 +570,11 @@ export async function fetchProductType(admin) {
       variables: { cursor },
     });
     const data = await response.json();
-    const edges = data?.data?.products?.edges;
+    const edges = data?.data?.products?.edges || [];
     allProductTypes.push(...edges.map((p) => p.node.productType));
 
     cursor = edges.length ? edges[edges.length - 1].cursor : null;
     hasNextPage = data?.data?.products?.pageInfo?.hasNextPage || false;
   }
-  return [...new Set(allProductTypes)];
+  return [...new Set(allProductTypes.filter((t) => typeof t === "string" && t.trim().length > 0))];
 }

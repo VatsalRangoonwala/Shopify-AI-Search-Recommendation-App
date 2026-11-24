@@ -11,6 +11,7 @@ import {
   fetchProductType,
   normalizeWebhookProduct,
 } from "../services/product.service.js";
+import { onboardStoreInAI } from "../services/ai.service.js";
 
 const worker = new Worker(
   "product-sync",
@@ -28,32 +29,67 @@ const worker = new Worker(
     switch (job.name) {
       case "clean-productType": {
         const { storeId, allType } = job.data;
+        if (!process.env.AI_BASE_URL) {
+          console.warn("⚠️ AI_BASE_URL is not set. Skipping normalize-attributes.");
+          break;
+        }
 
-        const response = await fetch(
-          `${process.env.AI_BASE_URL}/utils/normalize-categories`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ categories: allType }),
-          },
+        const categories = (allType || []).filter(
+          (t) => typeof t === "string" && t.trim().length > 0,
         );
 
-        const data = await response.json();
+        if (!categories.length) {
+          console.log("ℹ️ No valid categories to normalize.");
+          break;
+        }
 
-        await prisma.normalizedValue.upsert({
-          where: {
-            storeId,
-          },
-          update: {
-            productType: data.normalized_groups,
-          },
-          create: {
-            storeId,
-            productType: data.normalized_groups,
-          },
-        });
+        try {
+          const response = await fetch(
+            `${process.env.AI_BASE_URL}/utils/normalize-attributes`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({
+                attributes: {
+                  category: categories,
+                },
+              }),
+            },
+          );
+
+          if (!response.ok) {
+            const errText = await response.text();
+            console.error(
+              `❌ Failed to normalize attributes (${response.status}):`,
+              errText,
+            );
+            break;
+          }
+
+          const data = await response.json();
+          const categoryGroups =
+            data?.normalized_groups?.category || data?.normalized_groups || null;
+
+          if (categoryGroups && Object.keys(categoryGroups).length > 0) {
+            await prisma.normalizedValue.upsert({
+              where: {
+                storeId,
+              },
+              update: {
+                productType: categoryGroups,
+              },
+              create: {
+                storeId,
+                productType: categoryGroups,
+              },
+            });
+            console.log(`✅ Normalized categories updated for storeId: ${storeId}`);
+          }
+        } catch (err) {
+          console.error("❌ Error calling /utils/normalize-attributes:", err);
+        }
 
         break;
       }
@@ -78,27 +114,138 @@ const worker = new Worker(
 
         // update progress
         if (syncJobId) {
-          await prisma.syncJob.update({
+          const updated = await prisma.syncJob.update({
             where: { id: syncJobId },
             data: {
               processed: { increment: 1 },
             },
           });
+
+          if (
+            updated.processed >= updated.totalProducts &&
+            updated.totalProducts > 0
+          ) {
+            await prisma.syncJob.update({
+              where: { id: syncJobId },
+              data: { status: "completed" },
+            });
+          }
         }
 
         break;
       }
 
       case "ai-sync": {
-        const { aiRes, shop } = job.data;
+        const { aiRes, shop, syncJobId } = job.data;
+        if (!process.env.AI_BASE_URL) {
+          console.warn("⚠️ AI_BASE_URL is not set. Skipping external AI sync.");
+          break;
+        }
 
-        await fetch(`${process.env.AI_BASE_URL}/sync/${shop}/products`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(aiRes),
-        }).catch((err) => console.log(err));
+        const validProducts = (aiRes || []).filter(Boolean);
+        if (!validProducts.length) {
+          break;
+        }
+
+        try {
+          let response = await fetch(
+            `${process.env.AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(validProducts),
+            },
+          );
+
+          if (!response.ok && response.status === 404) {
+            console.warn(
+              `Store ${shop} not yet onboarded in AI (404). Attempting auto-onboard fallback...`,
+            );
+            try {
+              await onboardStoreInAI(shop, {});
+              response = await fetch(
+                `${process.env.AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products`,
+                {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify(validProducts),
+                },
+              );
+
+              if (response.ok) {
+                const retryData = await response.json();
+                console.log(
+                  `✅ AI product sync success after auto-onboard for ${shop}:`,
+                  retryData?.message || retryData,
+                );
+                break;
+              }
+            } catch (retryErr) {
+              console.error("Auto-onboard fallback retry failed:", retryErr);
+              if (syncJobId) {
+                await prisma.syncJob
+                  .update({
+                    where: { id: syncJobId },
+                    data: {
+                      status: "failed",
+                      error: `Onboarding failed: ${retryErr?.message || "Failed to onboard store in AI"}`,
+                    },
+                  })
+                  .catch(() => {});
+              }
+              throw retryErr;
+            }
+          }
+
+          if (!response.ok) {
+            const errBody = await response.text();
+            console.error(
+              `❌ AI product sync failed for ${shop} (HTTP ${response.status}):`,
+              errBody,
+            );
+            if (syncJobId) {
+              await prisma.syncJob
+                .update({
+                  where: { id: syncJobId },
+                  data: {
+                    status: "failed",
+                    error: `AI product sync failed (${response.status}): ${errBody}`,
+                  },
+                })
+                .catch(() => {});
+            }
+            throw new Error(
+              `AI product sync failed (${response.status}): ${errBody}`,
+            );
+          } else {
+            const syncResult = await response.json();
+            console.log(
+              `✅ AI product sync success for ${shop}:`,
+              syncResult?.message || syncResult,
+            );
+          }
+        } catch (err) {
+          console.error(
+            `❌ Network error calling AI product sync for ${shop}:`,
+            err,
+          );
+          if (syncJobId) {
+            await prisma.syncJob
+              .update({
+                where: { id: syncJobId },
+                data: {
+                  status: "failed",
+                  error: err?.message || "AI product sync encountered an error",
+                },
+              })
+              .catch(() => {});
+          }
+          throw err;
+        }
         break;
       }
 

@@ -3,6 +3,13 @@ import { getCache, setCache } from "../utils/cache.js";
 const AI_BASE_URL = process.env.AI_BASE_URL;
 const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 20000);
 
+export function getAiAdminHeaders() {
+  return {
+    "Content-Type": "application/json",
+    "X-Admin-Token": process.env.AI_ADMIN_TOKEN || "",
+  };
+}
+
 function buildCacheKey(prefix, shop, input) {
   return `${prefix}:${shop}:${Buffer.from(JSON.stringify(input)).toString("base64url")}`;
 }
@@ -100,31 +107,159 @@ export async function aiSimilar(shop, productId, input, options = {}) {
   });
 }
 
+// Store Onboarding (Creates dedicated Qdrant collection & Meilisearch index)
+export async function onboardStoreInAI(shop, customAttributes = {}) {
+  if (!AI_BASE_URL) return null;
+  const response = await fetch(
+    `${AI_BASE_URL}/admin/${encodeURIComponent(shop)}/onboard`,
+    {
+      method: "POST",
+      headers: getAiAdminHeaders(),
+      body: JSON.stringify({
+        custom_attributes: customAttributes,
+      }),
+    },
+  );
+
+  if (!response.ok) {
+    const err = await response.text();
+    throw new Error(`Failed to onboard store in AI (${response.status}): ${err}`);
+  }
+
+  return response.json();
+}
+
+// Dynamic Schema Evolution (Registers new filterable attribute in AI engine)
+export async function registerAttributeInAI(
+  shop,
+  attributeName,
+  type = "keyword",
+) {
+  if (!AI_BASE_URL) return null;
+  const response = await fetch(
+    `${AI_BASE_URL}/admin/${encodeURIComponent(shop)}/attributes`,
+    {
+      method: "POST",
+      headers: getAiAdminHeaders(),
+      body: JSON.stringify({
+        attribute_name: attributeName,
+        type,
+      }),
+    },
+  );
+
+  if (!response.ok) {
+    const err = await response.text();
+    console.error(
+      `Failed to register attribute '${attributeName}' in AI (${response.status}):`,
+      err,
+    );
+    throw new Error(`AI error (${response.status}): ${err}`);
+  }
+
+  return response.json();
+}
+
+// Store Teardown / Deletion (Drops isolated Qdrant collection & Meilisearch index in <10ms)
+export async function deleteStoreInAI(shop) {
+  if (!AI_BASE_URL) return null;
+  const response = await fetch(
+    `${AI_BASE_URL}/sync/${encodeURIComponent(shop)}/delete-store`,
+    {
+      method: "DELETE",
+      headers: getAiAdminHeaders(),
+    },
+  );
+
+  if (!response.ok) {
+    const err = await response.text();
+    console.error(`Failed to delete store in AI (${response.status}):`, err);
+    return null;
+  }
+
+  return response.json();
+}
+
+function stripHtml(html) {
+  if (!html || typeof html !== "string") return "";
+  return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export const normalizeAIProduct = (product) => {
   try {
+    const rawMinPrice = parseFloat(product?.minPrice);
+    const price = !isNaN(rawMinPrice) ? rawMinPrice : 0.0;
+
+    const compP = parseFloat(product?.compareAtMinPrice || 0);
+    const discount =
+      compP > price && compP > 0
+        ? parseFloat((((compP - price) / compP) * 100).toFixed(1))
+        : 0.0;
+
+    const description =
+      product?.description || stripHtml(product?.bodyHtml) || "";
+
+    const category =
+      product?.productType || product?.attributes?.productType?.[0] || "";
+
+    const metadata = {
+      price,
+      discount,
+      is_available: Boolean(product?.availableForSale),
+      color: product?.attributes?.color ?? [],
+      size: product?.attributes?.size ?? [],
+      material:
+        product?.attributes?.material ?? product?.attributes?.fabric ?? [],
+      gender: product?.attributes?.gender ?? [],
+      age_group: product?.attributes?.ageGroup ?? [],
+      season: product?.attributes?.season ?? [],
+      collection: product?.collection ?? [],
+    };
+
+    if (product?.weight) {
+      const parsedWeight = parseFloat(product.weight);
+      if (!isNaN(parsedWeight)) metadata.weight = parsedWeight;
+    }
+
+    if (product?.rating) {
+      const parsedRating = parseFloat(product.rating);
+      if (!isNaN(parsedRating)) metadata.rating = parsedRating;
+    }
+
+    // Include any additional attributes dynamically
+    if (product?.attributes && typeof product.attributes === "object") {
+      for (const [key, val] of Object.entries(product.attributes)) {
+        if (
+          ![
+            "productType",
+            "color",
+            "size",
+            "material",
+            "fabric",
+            "gender",
+            "ageGroup",
+            "season",
+          ].includes(key) &&
+          val !== undefined &&
+          val !== null
+        ) {
+          metadata[key] = Array.isArray(val) && val.length === 1 ? val[0] : val;
+        }
+      }
+    }
+
     return {
-      product_id: product?.shopifyProductId,
-      title: product?.title,
-      description: product?.description ?? "",
-      brand: product?.vendor ?? "",
-      category: product?.attributes?.productType[0] ?? "",
-      tags: product?.tags ?? [],
-      metadata: {
-        weight: [0],
-        color: product?.attributes?.color ?? [],
-        size: product?.attributes?.size ?? [],
-        material:
-          product?.attributes?.material ?? product?.attributes?.fabric ?? [],
-        gender: product?.attributes?.gender ?? [],
-        age_group: product?.attributes?.ageGroup ?? [],
-        season: product?.attributes?.season ?? [],
-        collection: product?.collection ?? [],
-        price: [parseFloat(product?.minPrice), parseFloat(product?.maxPrice)],
-        is_available: product?.availableForSale,
-      },
+      product_id: String(product?.shopifyProductId || product?.id || ""),
+      title: product?.title || "",
+      description,
+      brand: product?.vendor || "",
+      category,
+      tags: Array.isArray(product?.tags) ? product.tags : [],
+      metadata,
     };
   } catch (error) {
-    console.log(error);
+    console.error("Error in normalizeAIProduct:", error);
+    return null;
   }
 };
 

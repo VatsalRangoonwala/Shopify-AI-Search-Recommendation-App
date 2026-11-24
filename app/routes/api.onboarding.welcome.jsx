@@ -13,12 +13,17 @@ export const loader = async ({ request }) => {
   if (!store) return { success: false };
 
   const allType = await fetchProductType(admin);
+  const cleanCategories = (allType || []).filter(
+    (t) => typeof t === "string" && t.trim().length > 0,
+  );
 
-  await productSyncQueue.add("clean-productType", {
-    storeId: store.id,
-    allType,
-    shop: store.shop,
-  });
+  if (cleanCategories.length > 0) {
+    await productSyncQueue.add("clean-productType", {
+      storeId: store.id,
+      allType: cleanCategories,
+      shop: store.shop,
+    });
+  }
 
   return { success: true };
 };

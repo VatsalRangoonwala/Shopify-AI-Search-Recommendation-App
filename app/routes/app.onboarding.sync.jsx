@@ -24,40 +24,77 @@ const Sync = () => {
   const [synced, setSynced] = useState(0);
   const [total, setTotal] = useState(0);
   const [jobId, setJobId] = useState(null);
+  const [error, setError] = useState(null);
+  const [jobStatus, setJobStatus] = useState(null);
 
   const intervalRef = useRef(null);
 
   const progress = total ? Math.round((synced / total) * 100) : 0;
-  const isComplete = total > 0 && synced >= total;
+  const isComplete =
+    !error && jobStatus === "completed" && total > 0 && synced >= total;
 
   const startSync = async () => {
     setSyncing(true);
+    setError(null);
     setSynced(0);
+    setTotal(0);
+    setJobStatus("running");
 
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: {
-        "ngrok-skip-browser-warning": "true",
-      },
-    });
+    try {
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: {
+          "ngrok-skip-browser-warning": "true",
+        },
+      });
 
-    const data = await res.json();
-    setJobId(data.jobId);
+      const data = await res.json();
+
+      if (!res.ok || data.success === false) {
+        setSyncing(false);
+        setJobStatus("failed");
+        setError(
+          data.error || "Onboarding failed: unable to initialize AI engine.",
+        );
+        return;
+      }
+
+      setJobId(data.jobId);
+    } catch (err) {
+      setSyncing(false);
+      setJobStatus("failed");
+      setError(err?.message || "Failed to start sync. Please try again.");
+    }
   };
 
   useEffect(() => {
     if (!jobId) return;
 
     intervalRef.current = setInterval(async () => {
-      const res = await fetch(`/api/sync-status?jobId=${jobId}`);
-      const job = await res.json();
+      try {
+        const res = await fetch(`/api/sync-status?jobId=${jobId}`);
+        if (!res.ok) return;
+        const job = await res.json();
 
-      if (!job) return;
+        if (!job) return;
 
-      setTotal(job.totalProducts || 0);
-      setSynced(job.processed || 0);
-      if (job.status === "completed") {
-        clearInterval(intervalRef.current);
+        setTotal(job.totalProducts || 0);
+        setSynced(job.processed || 0);
+        setJobStatus(job.status);
+
+        if (job.status === "failed") {
+          clearInterval(intervalRef.current);
+          setSyncing(false);
+          setError(
+            job.error ||
+              "Onboarding failed: AI catalog synchronization failed.",
+          );
+        } else if (job.status === "completed") {
+          clearInterval(intervalRef.current);
+          setSyncing(false);
+        }
+      } catch (err) {
+        console.error("Polling error:", err);
       }
     }, 2000); // every 2 sec
 
@@ -78,7 +115,18 @@ const Sync = () => {
             </Text>
           </BlockStack>
 
-          {!isComplete && (
+          {error && (
+            <BlockStack gap="400">
+              <Banner title="Onboarding Failed" tone="critical">
+                <p>{error}</p>
+              </Banner>
+              <Button variant="primary" onClick={startSync} loading={syncing}>
+                Try Again
+              </Button>
+            </BlockStack>
+          )}
+
+          {!isComplete && !error && (
             <Button
               variant="primary"
               onClick={startSync}
@@ -88,7 +136,7 @@ const Sync = () => {
               {syncing ? "Syncing products..." : "Start Sync"}
             </Button>
           )}
-          {syncing && (
+          {syncing && !error && (
             <BlockStack gap="300">
               <ProgressBar progress={progress} size="small" />
               <Text variant="bodySm" tone="subdued">
