@@ -173,13 +173,25 @@ model Event {
 }
 
 model SyncJob {
-  id            String   @id @default(cuid())
-  storeId       String
-  status        String // pending | running | completed | failed
-  error         String?
-  totalProducts Int      @default(0)
-  processed     Int      @default(0)
-  createdAt     DateTime @default(now())
+  id                 String   @id @default(cuid())
+  storeId            String
+  status             String // pending | running | completed | failed
+  error              String?
+  totalProducts      Int      @default(0)
+  processed          Int      @default(0)
+
+  aiTotalBatches     Int      @default(0)
+  aiSyncIds          String[] @default([])
+  aiDispatchDone     Boolean  @default(false)
+  aiStatus           String? // queued | processing | completed | partial_failure | failed | skipped
+  aiError            String?
+  aiSyncedProducts   Int      @default(0)
+  aiTotalAiBatches   Int      @default(0)
+  aiCompletedBatches Int      @default(0)
+  aiFailedBatches    Int      @default(0)
+  aiSkippedDeleted   Int      @default(0)
+
+  createdAt          DateTime @default(now())
 
   store Store @relation(fields: [storeId], references: [id])
 }

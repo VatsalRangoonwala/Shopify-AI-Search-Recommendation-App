@@ -2,6 +2,7 @@ import { getCache, setCache } from "../utils/cache.js";
 
 const AI_BASE_URL = process.env.AI_BASE_URL;
 const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 20000);
+const AI_SYNC_TIMEOUT_MS = Math.max(AI_TIMEOUT_MS, 60000);
 
 export function getAiAdminHeaders() {
   return {
@@ -14,11 +15,11 @@ function buildCacheKey(prefix, shop, input) {
   return `${prefix}:${shop}:${Buffer.from(JSON.stringify(input)).toString("base64url")}`;
 }
 
-function buildTimedSignal(parentSignal) {
+function buildTimedSignal(parentSignal, timeoutMs = AI_TIMEOUT_MS) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
     controller.abort(new Error("AI request timed out"));
-  }, AI_TIMEOUT_MS);
+  }, timeoutMs);
 
   const abortFromParent = () => {
     controller.abort(parentSignal?.reason || new Error("Request aborted"));
@@ -184,13 +185,24 @@ export async function deleteStoreInAI(shop) {
   return response.json();
 }
 
+function buildAiHttpError(messagePrefix, response, errBody) {
+  const err = new Error(`${messagePrefix} (${response.status}): ${errBody}`);
+  err.status = response.status;
+  err.body = errBody;
+  err.retryAfter = response.headers.get("retry-after");
+  return err;
+}
+
 /**
  * Syncs a batch of normalized products to the AI engine (`POST /sync/{store_id}/products`).
  */
 export async function syncProductsInAI(shop, products, { signal } = {}) {
   if (!AI_BASE_URL) return null;
 
-  const { signal: timedSignal, cleanup } = buildTimedSignal(signal);
+  const { signal: timedSignal, cleanup } = buildTimedSignal(
+    signal,
+    AI_SYNC_TIMEOUT_MS,
+  );
 
   try {
     const response = await fetch(
@@ -207,19 +219,69 @@ export async function syncProductsInAI(shop, products, { signal } = {}) {
 
     if (!response.ok) {
       const errBody = await response.text();
-      const err = new Error(
-        `AI product sync failed (${response.status}): ${errBody}`,
-      );
-      err.status = response.status;
-      err.body = errBody;
-      err.retryAfter = response.headers.get("retry-after");
-      throw err;
+      throw buildAiHttpError("AI product sync failed", response, errBody);
     }
 
     return response.json();
   } finally {
     cleanup();
   }
+}
+
+async function fetchAiGet(
+  path,
+  errorPrefix,
+  { signal, allowNotFound = false } = {},
+) {
+  if (!AI_BASE_URL) return null;
+
+  const { signal: timedSignal, cleanup } = buildTimedSignal(signal);
+
+  try {
+    const response = await fetch(`${AI_BASE_URL}${path}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json",
+      },
+      signal: timedSignal,
+    });
+
+    if (allowNotFound && response.status === 404) {
+      return null;
+    }
+
+    if (!response.ok) {
+      const errBody = await response.text();
+      throw buildAiHttpError(errorPrefix, response, errBody);
+    }
+
+    return response.json();
+  } finally {
+    cleanup();
+  }
+}
+
+/**
+ * Fetches asynchronous AI sync status (`GET /sync/{store_id}/status/{sync_id}`).
+ */
+export async function getAiSyncStatus(shop, syncId, { signal } = {}) {
+  if (!syncId) return null;
+  return fetchAiGet(
+    `/sync/${encodeURIComponent(shop)}/status/${encodeURIComponent(syncId)}`,
+    "AI sync status failed",
+    { signal },
+  );
+}
+
+/**
+ * Fetches tenant product count and status from Qdrant (`GET /sync/{store_id}/stats`).
+ */
+export async function getAiStoreStats(shop, { signal } = {}) {
+  return fetchAiGet(
+    `/sync/${encodeURIComponent(shop)}/stats`,
+    "AI store stats failed",
+    { signal, allowNotFound: true },
+  );
 }
 
 /**

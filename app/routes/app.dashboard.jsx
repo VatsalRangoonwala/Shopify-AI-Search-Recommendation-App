@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Page, BlockStack } from "@shopify/polaris";
 import { useFetcher, useLoaderData } from "react-router";
 import KPISection from "../components/dashboard/KPISection.jsx";
+import AiIndexingStatus from "../components/dashboard/AiIndexingStatus.jsx";
 import SearchInsights from "../components/dashboard/SearchInsights.jsx";
 import RecommendationPerformance from "../components/dashboard/RecommendationPerformance.jsx";
 import FilterAnalytics from "../components/dashboard/FilterAnalytics.jsx";
@@ -12,6 +13,7 @@ import {
   fetchTotalProductsCount,
   getAnalytics,
 } from "../services/analytics.service.js";
+import { resolveSyncJobStatus } from "../services/syncStatus.service.js";
 import prisma from "../db.server.js";
 
 export const loader = async ({ request }) => {
@@ -29,6 +31,11 @@ export const loader = async ({ request }) => {
   const syncedProducts = await prisma.product.count({
     where: { storeId: store.id },
   });
+  const latestJob = await prisma.syncJob.findFirst({
+    where: { storeId: store.id },
+    orderBy: { createdAt: "desc" },
+  });
+  const syncStatus = await resolveSyncJobStatus(session.shop, latestJob);
 
   return {
     performance: {
@@ -37,11 +44,12 @@ export const loader = async ({ request }) => {
       totalProducts: totalProducts,
       syncedProducts: syncedProducts,
     },
+    syncStatus,
   };
 };
 
 const Dashboard = () => {
-  const { performance } = useLoaderData();
+  const { performance, syncStatus } = useLoaderData();
   const fetcher = useFetcher();
   const [period, setPeriod] = useState("week");
 
@@ -56,6 +64,7 @@ const Dashboard = () => {
     <Page title="Dashboard">
       <BlockStack gap="600">
         <KPISection data={performance} />
+        <AiIndexingStatus initialStatus={syncStatus} />
         <TrendsChart
           data={currentData.trends}
           selectedPeriod={period}

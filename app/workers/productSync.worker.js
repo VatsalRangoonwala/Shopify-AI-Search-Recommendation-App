@@ -181,7 +181,8 @@ const worker = new Worker(
 
           if (
             updated.processed >= updated.totalProducts &&
-            updated.totalProducts > 0
+            updated.totalProducts > 0 &&
+            updated.aiDispatchDone
           ) {
             await prisma.syncJob.update({
               where: { id: syncJobId },
@@ -197,6 +198,14 @@ const worker = new Worker(
         const { aiRes, shop, syncJobId } = job.data;
         if (!process.env.AI_BASE_URL) {
           console.warn("⚠️ AI_BASE_URL is not set. Skipping external AI sync.");
+          if (syncJobId) {
+            await prisma.syncJob
+              .update({
+                where: { id: syncJobId },
+                data: { aiStatus: "skipped" },
+              })
+              .catch(() => {});
+          }
           break;
         }
 
@@ -207,9 +216,18 @@ const worker = new Worker(
 
         try {
           const syncResult = await syncBatchWithRetry(shop, validProducts);
+          if (syncJobId && syncResult?.sync_id) {
+            await prisma.syncJob.update({
+              where: { id: syncJobId },
+              data: {
+                aiSyncIds: { push: syncResult.sync_id },
+                aiStatus: "processing",
+              },
+            });
+          }
           console.log(
-            `✅ AI product sync success for ${shop}:`,
-            syncResult?.message || syncResult,
+            `✅ AI product sync accepted for ${shop}:`,
+            syncResult?.sync_id || syncResult?.message || syncResult,
           );
         } catch (err) {
           console.error(
@@ -221,8 +239,8 @@ const worker = new Worker(
               .update({
                 where: { id: syncJobId },
                 data: {
-                  status: "failed",
-                  error: err?.message || "AI product sync encountered an error",
+                  aiStatus: "failed",
+                  aiError: err?.message || "AI product sync encountered an error",
                 },
               })
               .catch(() => {});

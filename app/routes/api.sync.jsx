@@ -4,6 +4,12 @@ import { fetchProductsBatch } from "../services/product.service.js";
 import { productSyncQueue } from "../queues/queue.js";
 import { normalizeAIProduct, onboardStoreInAI } from "../services/ai.service.js";
 
+const AI_SYNC_BATCH_SIZE = 500;
+const AI_SYNC_JOB_OPTIONS = {
+  removeOnComplete: 50,
+  removeOnFail: 100,
+};
+
 export const action = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
 
@@ -38,6 +44,7 @@ export const action = async ({ request }) => {
     data: {
       storeId: store.id,
       status: "running",
+      aiStatus: "queued",
     },
   });
 
@@ -54,6 +61,24 @@ export const action = async ({ request }) => {
 
   let cursor = null;
   let total = 0;
+  let aiBuffer = [];
+  let aiTotalBatches = 0;
+
+  const flushAiBuffer = async () => {
+    if (aiBuffer.length === 0) return;
+    const batch = aiBuffer;
+    aiBuffer = [];
+    aiTotalBatches += 1;
+    await productSyncQueue.add(
+      "ai-sync",
+      {
+        aiRes: batch,
+        shop: session.shop,
+        syncJobId: job.id,
+      },
+      AI_SYNC_JOB_OPTIONS,
+    );
+  };
 
   do {
     const { products, nextCursor, hasNextPage } = await fetchProductsBatch(
@@ -64,11 +89,13 @@ export const action = async ({ request }) => {
 
     total += products.length;
 
-    const aiRes = [];
     for (const product of products) {
       const normalizedAi = normalizeAIProduct(product);
       if (normalizedAi) {
-        aiRes.push(normalizedAi);
+        aiBuffer.push(normalizedAi);
+        if (aiBuffer.length >= AI_SYNC_BATCH_SIZE) {
+          await flushAiBuffer();
+        }
       }
 
       await productSyncQueue.add("product-sync", {
@@ -78,17 +105,9 @@ export const action = async ({ request }) => {
       });
     }
 
-    if (aiRes.length > 0) {
-      await productSyncQueue.add("ai-sync", {
-        aiRes,
-        shop: session.shop,
-        syncJobId: job.id,
-      });
-    }
-
     cursor = nextCursor;
 
-    // Update total count
+    // Update total count discovered so far
     await prisma.syncJob.update({
       where: { id: job.id },
       data: { totalProducts: total },
@@ -96,6 +115,32 @@ export const action = async ({ request }) => {
 
     if (!hasNextPage) break;
   } while (true);
+
+  if (aiBuffer.length > 0) {
+    await flushAiBuffer();
+  }
+
+  const finalizedJob = await prisma.syncJob.update({
+    where: { id: job.id },
+    data: {
+      totalProducts: total,
+      aiTotalBatches,
+      aiDispatchDone: true,
+      ...(total === 0 ? { status: "completed" } : {}),
+      ...(aiTotalBatches === 0 ? { aiStatus: "completed" } : {}),
+    },
+  });
+
+  if (
+    total > 0 &&
+    finalizedJob.processed >= total &&
+    finalizedJob.status !== "completed"
+  ) {
+    await prisma.syncJob.update({
+      where: { id: job.id },
+      data: { status: "completed" },
+    });
+  }
 
   return { success: true, jobId: job.id };
 };
