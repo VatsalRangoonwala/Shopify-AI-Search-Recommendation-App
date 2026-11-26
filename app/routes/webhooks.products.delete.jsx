@@ -1,5 +1,6 @@
 import { verifyWebhook } from "../utils/webhook.js";
 import { productSyncQueue } from "../queues/queue.js";
+import { deleteProductInAI } from "../services/ai.service.js";
 
 export const action = async ({ request }) => {
   const rawBody = await request.text();
@@ -18,15 +19,9 @@ export const action = async ({ request }) => {
     shop,
   });
 
-  await fetch(
-    `${process.env.AI_BASE_URL}/sync/${shop}/products/${payload.id}`,
-    {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  ).catch((err) => console.log(err));
+  await deleteProductInAI(shop, String(payload.id)).catch((err) =>
+    console.error("AI product delete error:", err),
+  );
 
   return new Response("Queued");
 };

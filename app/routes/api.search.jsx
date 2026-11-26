@@ -15,7 +15,6 @@ export const action = async ({ request }) => {
       where: { shop },
       select: {
         id: true,
-        diversity: true,
       },
     });
 
@@ -32,19 +31,12 @@ export const action = async ({ request }) => {
     // =========================================================
     if (query && query.trim().length > 0) {
       try {
-        // normalize price filter
-        if (Array.isArray(filters.price)) {
-          const price = filters.price.map((p) => parseFloat(p) + 0.0000001);
-          normalizedFilters.price = { min: price[0], max: price[1] };
-        }
-
         const aiResults = await aiSearch(
           shop,
           {
             query_text: query,
             filters: normalizeAi,
             limit: 48,
-            diversity_penalty: store.diversity,
           },
           { signal: request.signal },
         );
@@ -64,6 +56,8 @@ export const action = async ({ request }) => {
         });
       }
     }
+
+    return [];
   } catch (error) {
     console.error("Search API Error:", error);
     return Response.json({ error: "Internal Server Error" }, { status: 500 });

@@ -11,7 +11,65 @@ import {
   fetchProductType,
   normalizeWebhookProduct,
 } from "../services/product.service.js";
-import { onboardStoreInAI } from "../services/ai.service.js";
+import {
+  onboardStoreInAI,
+  syncProductsInAI,
+} from "../services/ai.service.js";
+
+const MAX_RATE_LIMIT_RETRIES = 5;
+const DEFAULT_RETRY_AFTER_MS = 4000;
+const MAX_RETRY_DELAY_MS = 60000;
+
+function parseRetryAfterMs(retryAfter, attempt) {
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(Math.ceil(seconds * 1000), MAX_RETRY_DELAY_MS);
+    }
+    const targetMs = Date.parse(retryAfter);
+    if (!Number.isNaN(targetMs)) {
+      return Math.max(0, Math.min(targetMs - Date.now(), MAX_RETRY_DELAY_MS));
+    }
+  }
+  return Math.min(DEFAULT_RETRY_AFTER_MS * 2 ** attempt, MAX_RETRY_DELAY_MS);
+}
+
+async function syncBatchWithRetry(shop, validProducts) {
+  let onboarded = false;
+
+  for (let attempt = 0; attempt <= MAX_RATE_LIMIT_RETRIES; attempt++) {
+    try {
+      return await syncProductsInAI(shop, validProducts);
+    } catch (err) {
+      if (err?.status === 404 && !onboarded) {
+        console.warn(
+          `Store ${shop} not yet onboarded in AI (404). Attempting auto-onboard fallback...`,
+        );
+        try {
+          await onboardStoreInAI(shop, {});
+          onboarded = true;
+          continue;
+        } catch (onboardErr) {
+          console.error("Auto-onboard fallback retry failed:", onboardErr);
+          throw new Error(
+            `Onboarding failed: ${onboardErr?.message || "Failed to onboard store in AI"}`,
+          );
+        }
+      }
+
+      if (err?.status === 429 && attempt < MAX_RATE_LIMIT_RETRIES) {
+        const delayMs = parseRetryAfterMs(err.retryAfter, attempt);
+        console.warn(
+          `⏳ AI sync rate limited (429) for ${shop}. Retrying in ${delayMs}ms (attempt ${attempt + 1}/${MAX_RATE_LIMIT_RETRIES})...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      throw err;
+    }
+  }
+}
 
 const worker = new Worker(
   "product-sync",
@@ -148,89 +206,14 @@ const worker = new Worker(
         }
 
         try {
-          let response = await fetch(
-            `${process.env.AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(validProducts),
-            },
+          const syncResult = await syncBatchWithRetry(shop, validProducts);
+          console.log(
+            `✅ AI product sync success for ${shop}:`,
+            syncResult?.message || syncResult,
           );
-
-          if (!response.ok && response.status === 404) {
-            console.warn(
-              `Store ${shop} not yet onboarded in AI (404). Attempting auto-onboard fallback...`,
-            );
-            try {
-              await onboardStoreInAI(shop, {});
-              response = await fetch(
-                `${process.env.AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products`,
-                {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                  },
-                  body: JSON.stringify(validProducts),
-                },
-              );
-
-              if (response.ok) {
-                const retryData = await response.json();
-                console.log(
-                  `✅ AI product sync success after auto-onboard for ${shop}:`,
-                  retryData?.message || retryData,
-                );
-                break;
-              }
-            } catch (retryErr) {
-              console.error("Auto-onboard fallback retry failed:", retryErr);
-              if (syncJobId) {
-                await prisma.syncJob
-                  .update({
-                    where: { id: syncJobId },
-                    data: {
-                      status: "failed",
-                      error: `Onboarding failed: ${retryErr?.message || "Failed to onboard store in AI"}`,
-                    },
-                  })
-                  .catch(() => {});
-              }
-              throw retryErr;
-            }
-          }
-
-          if (!response.ok) {
-            const errBody = await response.text();
-            console.error(
-              `❌ AI product sync failed for ${shop} (HTTP ${response.status}):`,
-              errBody,
-            );
-            if (syncJobId) {
-              await prisma.syncJob
-                .update({
-                  where: { id: syncJobId },
-                  data: {
-                    status: "failed",
-                    error: `AI product sync failed (${response.status}): ${errBody}`,
-                  },
-                })
-                .catch(() => {});
-            }
-            throw new Error(
-              `AI product sync failed (${response.status}): ${errBody}`,
-            );
-          } else {
-            const syncResult = await response.json();
-            console.log(
-              `✅ AI product sync success for ${shop}:`,
-              syncResult?.message || syncResult,
-            );
-          }
         } catch (err) {
           console.error(
-            `❌ Network error calling AI product sync for ${shop}:`,
+            `❌ AI product sync failed for ${shop}:`,
             err,
           );
           if (syncJobId) {

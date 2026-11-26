@@ -9,7 +9,7 @@ import { getUserBehavior } from "../services/personalization.service.js";
 export const action = async ({ request }) => {
   const body = await request.json();
 
-  const { shop, sessionId, filters } = body;
+  const { shop, sessionId, filters = {} } = body;
 
   const normalizeAi = normalizeAiFilters(filters);
 

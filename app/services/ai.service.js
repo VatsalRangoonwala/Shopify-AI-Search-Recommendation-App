@@ -82,7 +82,7 @@ async function fetchAiJson(path, input, { signal, cacheKey, ttl } = {}) {
 
 // Search
 export async function aiSearch(shop, input, options = {}) {
-  return fetchAiJson(`/search/v2/${shop}`, input, {
+  return fetchAiJson(`/search/${encodeURIComponent(shop)}`, input, {
     ...options,
     cacheKey: buildCacheKey("ai:search", shop, input),
     ttl: 60,
@@ -91,7 +91,7 @@ export async function aiSearch(shop, input, options = {}) {
 
 // Recommend
 export async function aiRecommend(shop, input, options = {}) {
-  return fetchAiJson(`/recommend/${shop}`, input, {
+  return fetchAiJson(`/recommend/${encodeURIComponent(shop)}`, input, {
     ...options,
     cacheKey: buildCacheKey("ai:recommend", shop, input),
     ttl: 120,
@@ -100,11 +100,15 @@ export async function aiRecommend(shop, input, options = {}) {
 
 // Similar
 export async function aiSimilar(shop, productId, input, options = {}) {
-  return fetchAiJson(`/search/${shop}/similar/${productId}`, input, {
-    ...options,
-    cacheKey: buildCacheKey("ai:similar", shop, { productId, ...input }),
-    ttl: 180,
-  });
+  return fetchAiJson(
+    `/search/${encodeURIComponent(shop)}/similar/${encodeURIComponent(productId)}`,
+    input,
+    {
+      ...options,
+      cacheKey: buildCacheKey("ai:similar", shop, { productId, ...input }),
+      ttl: 180,
+    },
+  );
 }
 
 // Store Onboarding (Creates dedicated Qdrant collection & Meilisearch index)
@@ -178,6 +182,80 @@ export async function deleteStoreInAI(shop) {
   }
 
   return response.json();
+}
+
+/**
+ * Syncs a batch of normalized products to the AI engine (`POST /sync/{store_id}/products`).
+ */
+export async function syncProductsInAI(shop, products, { signal } = {}) {
+  if (!AI_BASE_URL) return null;
+
+  const { signal: timedSignal, cleanup } = buildTimedSignal(signal);
+
+  try {
+    const response = await fetch(
+      `${AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(products),
+        signal: timedSignal,
+      },
+    );
+
+    if (!response.ok) {
+      const errBody = await response.text();
+      const err = new Error(
+        `AI product sync failed (${response.status}): ${errBody}`,
+      );
+      err.status = response.status;
+      err.body = errBody;
+      err.retryAfter = response.headers.get("retry-after");
+      throw err;
+    }
+
+    return response.json();
+  } finally {
+    cleanup();
+  }
+}
+
+/**
+ * Deletes a single product from the AI engine (`DELETE /sync/{store_id}/products/{product_id}`).
+ */
+export async function deleteProductInAI(shop, productId, { signal } = {}) {
+  if (!AI_BASE_URL) return null;
+
+  const { signal: timedSignal, cleanup } = buildTimedSignal(signal);
+
+  try {
+    const response = await fetch(
+      `${AI_BASE_URL}/sync/${encodeURIComponent(shop)}/products/${encodeURIComponent(productId)}`,
+      {
+        method: "DELETE",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        signal: timedSignal,
+      },
+    );
+
+    if (!response.ok) {
+      const errBody = await response.text();
+      const err = new Error(
+        `Failed to delete product ${productId} in AI (${response.status}): ${errBody}`,
+      );
+      err.status = response.status;
+      err.body = errBody;
+      throw err;
+    }
+
+    return response.json();
+  } finally {
+    cleanup();
+  }
 }
 
 function stripHtml(html) {
@@ -264,23 +342,29 @@ export const normalizeAIProduct = (product) => {
 };
 
 export const normalizeAiFilters = (filters) => {
-  if (Array.isArray(filters.price)) {
-    const price = filters.price.map((p) => parseFloat(p) + 0.0000001);
-    filters.price = { min: price[0], max: price[1] };
-  }
-  if (Array.isArray(filters.productType)) {
-    filters.category = filters.productType;
-    delete filters["productType"];
+  if (!filters || typeof filters !== "object" || Array.isArray(filters)) {
+    return {};
   }
 
-  if (Array.isArray(filters.vendor)) {
-    filters.brand = filters.vendor;
-    delete filters["vendor"];
+  const normalized = { ...filters };
+
+  if (Array.isArray(normalized.price)) {
+    const price = normalized.price.map((p) => parseFloat(p) + 0.0000001);
+    normalized.price = { min: price[0], max: price[1] };
+  }
+  if (Array.isArray(normalized.productType)) {
+    normalized.category = normalized.productType;
+    delete normalized.productType;
   }
 
-  if (Array.isArray(filters.availability)) {
-    filters.is_available = filters.availability[0] == "In Stock" ? true : false;
-    delete filters["availability"];
+  if (Array.isArray(normalized.vendor)) {
+    normalized.brand = normalized.vendor;
+    delete normalized.vendor;
   }
-  return filters;
+
+  if (Array.isArray(normalized.availability)) {
+    normalized.is_available = normalized.availability[0] == "In Stock";
+    delete normalized.availability;
+  }
+  return normalized;
 };

@@ -18,16 +18,21 @@ export const action = async ({ request }) => {
     return [];
   }
 
-  const aiResults = await aiSimilar(
-    shop,
-    productId,
-    {
-      filters: {},
-      limit,
-      diversity_penalty: store.diversity,
-    },
-    { signal: request.signal },
-  );
+  try {
+    const aiResults = await aiSimilar(
+      shop,
+      productId,
+      {
+        filters: {},
+        limit,
+        diversity_penalty: store.diversity,
+      },
+      { signal: request.signal },
+    );
 
-  return hydrateProducts(store.id, aiResults);
+    return hydrateProducts(store.id, aiResults);
+  } catch (err) {
+    console.error("AI similar failed → fallback empty", err);
+    return [];
+  }
 };
