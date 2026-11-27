@@ -51,13 +51,20 @@
 </style>
 
 <script>
+function getCookie(name) {
+  const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 function getOrCreateSessionId() {
-  let sessionId = localStorage.getItem('ai_session_id');
+  let sessionId = getCookie('ai_session_id') || localStorage.getItem('ai_session_id');
 
   if (!sessionId) {
     sessionId = crypto.randomUUID();
-    localStorage.setItem('ai_session_id', sessionId);
   }
+
+  localStorage.setItem('ai_session_id', sessionId);
+  document.cookie = `ai_session_id=${encodeURIComponent(sessionId)}; path=/; max-age=2592000; SameSite=Lax`;
 
   return sessionId;
 }
@@ -68,13 +75,15 @@ async function fallbackTrackEvent(type, productId) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'ngrok-skip-browser-warning': 'true',
       },
       body: JSON.stringify({
         type,
         productId,
         sessionId: getOrCreateSessionId(),
-        shop: Shopify.shop,
+        shop: window.Shopify?.shop || "{{ shop.domain }}",
       }),
+      keepalive: true,
     });
   } catch (err) {
     console.error('Tracking failed', err);
@@ -82,35 +91,20 @@ async function fallbackTrackEvent(type, productId) {
 }
 
 async function publishPixelEvent(eventName, payload = {}) {
-  const enrichedPayload = {
-    ...payload,
-    sessionId: getOrCreateSessionId(),
-    shop: Shopify.shop,
-  };
-
-  if (window.Shopify?.analytics?.publish) {
-    try {
-      await window.Shopify.analytics.publish(eventName, enrichedPayload);
-      return;
-    } catch (err) {
-      console.error('Pixel publish failed', err);
-    }
-  }
-
-  const fallbackTypeMap = {
+  const eventTypeMap = {
     ai_recommendation_click: 'recommendation_click',
     ai_recommendation_view: 'recommendation_view',
   };
 
-  const fallbackType = fallbackTypeMap[eventName];
+  const type = eventTypeMap[eventName];
 
-  if (fallbackType && enrichedPayload.productId) {
-    await fallbackTrackEvent(fallbackType, enrichedPayload.productId);
+  if (type && payload.productId) {
+    await fallbackTrackEvent(type, payload.productId);
   }
 }
 
 async function loadRecommendations() {
-  const sessionId = localStorage.getItem('ai_session_id');
+  const sessionId = getOrCreateSessionId();
   const shop = "{{ shop.domain }}";
 
   const res = await fetch('/apps/api/recommendations', {
@@ -133,7 +127,8 @@ async function loadRecommendations() {
     const card = document.createElement('div');
     card.className = 'ai-card';
 
-    publishPixelEvent('ai_recommendation_view', { productId: p.id });
+    const trackedProductId = p.shopifyProductId || p.id;
+    publishPixelEvent('ai_recommendation_view', { productId: trackedProductId });
 
     card.innerHTML = `
       <h4>${p.title}</h4>
@@ -142,7 +137,7 @@ async function loadRecommendations() {
 
     // 🔥 Track click
     card.addEventListener('click', () => {
-      publishPixelEvent('ai_recommendation_click', { productId: p.id });
+      publishPixelEvent('ai_recommendation_click', { productId: trackedProductId });
     });
 
     container.appendChild(card);

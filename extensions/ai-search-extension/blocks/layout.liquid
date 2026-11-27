@@ -640,12 +640,18 @@
 
   const debouncedRefreshProducts = debounce(() => refreshProductListing(1), 400);
   // --- Shared Utilities & Tracking ---
+  function getCookie(name) {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
   function getOrCreateSessionId() {
-    let sessionId = localStorage.getItem('ai_session_id');
+    let sessionId = getCookie('ai_session_id') || localStorage.getItem('ai_session_id');
     if (!sessionId) {
       sessionId = crypto.randomUUID();
-      localStorage.setItem('ai_session_id', sessionId);
     }
+    localStorage.setItem('ai_session_id', sessionId);
+    document.cookie = `ai_session_id=${encodeURIComponent(sessionId)}; path=/; max-age=2592000; SameSite=Lax`;
     return sessionId;
   }
 
@@ -654,8 +660,17 @@
       const sessionId = getOrCreateSessionId();
       await fetch('/apps/api/events', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, productId, sessionId, shop: Shopify.shop }),
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': 'true',
+        },
+        body: JSON.stringify({
+          type,
+          productId,
+          sessionId,
+          shop: window.Shopify?.shop || '{{ shop.domain }}',
+        }),
+        keepalive: true,
       });
     } catch (err) {
       console.error('Tracking failed', err);
@@ -663,31 +678,19 @@
   }
 
   async function publishPixelEvent(eventName, payload = {}) {
-    const enrichedPayload = {
-      ...payload,
-      sessionId: getOrCreateSessionId(),
-      shop: Shopify.shop,
-    };
-
-    if (window.Shopify?.analytics?.publish) {
-      try {
-        await window.Shopify.analytics.publish(eventName, enrichedPayload);
-        return;
-      } catch (err) {
-        console.error('Pixel publish failed', err);
-      }
-    }
-
-    const fallbackTypeMap = {
+    const eventTypeMap = {
+      ai_add_to_cart: 'add_to_cart',
+      ai_product_view: 'view',
       ai_recommendation_click: 'recommendation_click',
+      ai_recommendation_view: 'recommendation_view',
       ai_search: 'search',
     };
 
-    const fallbackValue = enrichedPayload.productId || enrichedPayload.query;
-    const fallbackType = fallbackTypeMap[eventName];
+    const value = payload.productId || payload.query;
+    const type = eventTypeMap[eventName];
 
-    if (fallbackType && fallbackValue) {
-      await fallbackTrackEvent(fallbackType, fallbackValue);
+    if (type && value) {
+      await fallbackTrackEvent(type, value);
     }
   }
 
@@ -1321,12 +1324,6 @@
           button.disabled = true;
 
           try {
-            if (isRecommended) {
-              publishPixelEvent('ai_recommendation_click', { productId });
-            }
-
-            publishPixelEvent('add_to_cart', { productId });
-
             const response = await fetch('/cart/add.js', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -1336,6 +1333,12 @@
             });
 
             if (!response.ok) throw new Error('Add to cart failed');
+
+            const trackingPromises = [publishPixelEvent('ai_add_to_cart', { productId })];
+            if (isRecommended) {
+              trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
+            }
+            await Promise.all(trackingPromises);
 
             button.textContent = 'Added ✓';
             button.style.backgroundColor = '#28a745';
@@ -1364,11 +1367,11 @@
         if (e.target.classList.contains('rec-btn')) {
           e.stopPropagation();
 
+          const trackingPromises = [publishPixelEvent('ai_product_view', { productId })];
           if (isRecommended) {
-            publishPixelEvent('ai_recommendation_click', { productId });
+            trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
           }
-
-          publishPixelEvent('view', { productId });
+          await Promise.all(trackingPromises);
 
           if (handle) {
             window.location.href = `/products/${handle}`;
@@ -1380,11 +1383,11 @@
         // =========================
         // 🧭 CARD CLICK
         // =========================
+        const trackingPromises = [publishPixelEvent('ai_product_view', { productId })];
         if (isRecommended) {
-          publishPixelEvent('ai_recommendation_click', { productId });
+          trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
         }
-
-        publishPixelEvent('view', { productId });
+        await Promise.all(trackingPromises);
 
         if (handle) {
           window.location.href = `/products/${handle}`;

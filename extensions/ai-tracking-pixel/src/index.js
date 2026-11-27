@@ -1,13 +1,5 @@
 import { register } from "@shopify/web-pixels-extension";
 
-const CUSTOM_EVENT_TYPES = {
-  ai_add_to_cart: "add_to_cart",
-  ai_product_view: "view",
-  ai_recommendation_click: "recommendation_click",
-  ai_recommendation_view: "recommendation_view",
-  ai_search: "search",
-};
-
 function getFromPaths(source, paths) {
   for (const path of paths) {
     const segments = path.split(".");
@@ -85,35 +77,82 @@ function getSearchQuery(event) {
 
 register(({ analytics, settings, browser }) => {
   async function getOrCreateSessionId() {
-    let sessionId = await browser.localStorage.getItem("ai_session_id");
+    let sessionId = null;
+
+    try {
+      const cookieSessionId = await browser.cookie.get("ai_session_id");
+      if (cookieSessionId) {
+        sessionId = decodeURIComponent(cookieSessionId).trim() || null;
+      }
+    } catch {
+      // Cookie access may be unavailable depending on privacy settings.
+    }
+
+    if (!sessionId) {
+      sessionId = await browser.localStorage.getItem("ai_session_id");
+    }
+
     if (!sessionId) {
       sessionId = crypto.randomUUID();
-      await browser.localStorage.setItem("ai_session_id", sessionId);
     }
+
+    await browser.localStorage.setItem("ai_session_id", sessionId);
+    try {
+      await browser.cookie.set(
+        `ai_session_id=${encodeURIComponent(sessionId)}; path=/; max-age=2592000; SameSite=Lax`,
+      );
+    } catch {
+      // Ignore if cookie write is blocked.
+    }
+
     return sessionId;
   }
   const endpoint = settings.apiEndpoint;
   const shop = settings.shopDomain;
+  const appProxyEndpoint = shop ? `https://${shop}/apps/api/events` : null;
+
+  async function postEvent(url, payload) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "ngrok-skip-browser-warning": "true",
+      },
+      body: JSON.stringify(payload),
+      keepalive: true,
+      mode: "cors",
+    });
+
+    if (!response.ok) {
+      throw new Error(`Tracking failed with status ${response.status}`);
+    }
+  }
 
   async function sendEvent({ type, productId }) {
-    if (!endpoint || !shop || !type || !productId) {
+    if (!shop || !type || !productId || (!endpoint && !appProxyEndpoint)) {
       return;
     }
 
     const sessionId = await getOrCreateSessionId();
+    const payload = {
+      type,
+      productId,
+      sessionId,
+      shop,
+    };
+
     try {
-      await fetch(endpoint, {
-        method: "POST",
-        body: JSON.stringify({
-          type,
-          productId,
-          sessionId,
-          shop,
-        }),
-        keepalive: true,
-        mode: "cors",
-      });
+      await postEvent(endpoint || appProxyEndpoint, payload);
     } catch (error) {
+      if (appProxyEndpoint && endpoint && endpoint !== appProxyEndpoint) {
+        try {
+          await postEvent(appProxyEndpoint, payload);
+          return;
+        } catch (proxyError) {
+          console.error("AI tracking pixel failed to send event", proxyError);
+          return;
+        }
+      }
       console.error("AI tracking pixel failed to send event", error);
     }
   }
@@ -138,7 +177,7 @@ register(({ analytics, settings, browser }) => {
 
       await sendEvent({
         type: "purchase",
-        productId: item.variant.product.id,
+        productId: normalizeId(item.variant.product.id),
       });
     }
   });
@@ -147,18 +186,6 @@ register(({ analytics, settings, browser }) => {
     await sendEvent({
       type: "search",
       productId: getSearchQuery(event),
-    });
-  });
-
-  Object.entries(CUSTOM_EVENT_TYPES).forEach(([eventName, type]) => {
-    analytics.subscribe(eventName, async (event) => {
-      const productId =
-        type === "search" ? getSearchQuery(event) : getProductId(event);
-
-      await sendEvent({
-        type,
-        productId,
-      });
     });
   });
 });

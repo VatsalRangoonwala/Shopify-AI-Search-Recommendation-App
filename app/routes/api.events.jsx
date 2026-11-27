@@ -1,9 +1,9 @@
-import { productSyncQueue } from "../queues/queue.js";
+import prisma from "../db.server.js";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, ngrok-skip-browser-warning",
   "Content-Type": "application/json",
 };
 
@@ -49,11 +49,25 @@ export const action = async ({ request }) => {
       );
     }
 
-    await productSyncQueue.add("track-event", {
-      type,
-      productId,
-      sessionId,
-      shop,
+    const store = await prisma.store.findUnique({
+      where: { shop },
+      select: { id: true },
+    });
+
+    if (!store) {
+      return jsonResponse(
+        { success: false, error: "Store not found" },
+        { status: 404 },
+      );
+    }
+
+    await prisma.event.create({
+      data: {
+        storeId: store.id,
+        sessionId: sessionId || null,
+        type,
+        productId: String(productId),
+      },
     });
 
     return jsonResponse({ success: true });
