@@ -28,12 +28,15 @@ model Session {
 }
 
 model Store {
-  id          String   @id @default(cuid())
-  shop        String   @unique
-  accessToken String
-  isOnboarding  Boolean @default(true)
-  diversity   Float    @default(0.0)
-  createdAt   DateTime @default(now())
+  id               String   @id @default(cuid())
+  shop             String   @unique
+  accessToken      String
+  isOnboarding     Boolean  @default(true)
+  diversity        Float    @default(0.25)
+  storeType        String   @default("standard")
+  excludePurchased Boolean  @default(true)
+  recommendWeights Json?
+  createdAt        DateTime @default(now())
 
   products Product[]
   sorting  Sorting[]

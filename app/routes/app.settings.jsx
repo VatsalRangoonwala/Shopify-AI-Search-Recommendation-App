@@ -10,10 +10,15 @@ import { useFetcher, useLoaderData } from "react-router";
 import FilterSettings from "../components/settings/FilterSettings.jsx";
 import ProductSetting from "../components/settings/ProductSetting.jsx";
 import SortingSettings from "../components/settings/SortingSettings.jsx";
+import RecommendationBehaviorCard from "../components/settings/RecommendationBehaviorCard.jsx";
 import DangerZone from "../components/settings/DangerZone.jsx";
 import prisma from "../db.server.js";
 import { authenticate } from "../shopify.server.js";
 import { seedSorting } from "../services/sorting.seed.js";
+import {
+  DEFAULT_DIVERSITY_PENALTY,
+  normalizeDiversity,
+} from "../utils/personalizationConfig.js";
 import { useState } from "react";
 
 export const loader = async ({ request }) => {
@@ -85,7 +90,11 @@ export const action = async ({ request }) => {
 
 export default function Settings() {
   const { sorting, store } = useLoaderData();
-  const [diversity, setDiversity] = useState(store.diversity);
+  const [diversity, setDiversity] = useState(
+    String(
+      normalizeDiversity(store?.diversity, DEFAULT_DIVERSITY_PENALTY),
+    ),
+  );
   const [saveLoading, setSaveLoading] = useState(false);
 
   const fetcher = useFetcher();
@@ -105,7 +114,9 @@ export default function Settings() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ diversity }),
+        body: JSON.stringify({
+          diversity: normalizeDiversity(diversity, DEFAULT_DIVERSITY_PENALTY),
+        }),
       });
     } catch (error) {
       console.log(`Error is: ${error}`);
@@ -126,6 +137,14 @@ export default function Settings() {
           loading={fetcher.state === "submitting"}
         />
 
+        <RecommendationBehaviorCard
+          initialConfig={{
+            storeType: store?.storeType,
+            excludePurchased: store?.excludePurchased,
+            recommendWeights: store?.recommendWeights,
+          }}
+        />
+
         {/* Diversity control */}
         <Card>
           <BlockStack gap="400">
@@ -142,12 +161,12 @@ export default function Settings() {
               label="Diversity Weight (0 to 1)"
               type="number"
               value={diversity}
-              onChange={(value) => setDiversity(parseFloat(value))}
+              onChange={(value) => setDiversity(value)}
               autoComplete="off"
               min={0}
               max={1}
-              step={0.1}
-              helpText="0 = Consistent, 1 = Highly diverse"
+              step={0.05}
+              helpText="0 = Consistent, 0.25 = Balanced default, 1 = Highly diverse"
             />
             <Button
               variant="primary"

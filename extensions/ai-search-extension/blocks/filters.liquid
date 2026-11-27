@@ -33,33 +33,43 @@
   document.addEventListener('DOMContentLoaded', async () => {
     const shop = '{{ shop.domain }}';
 
-    const res = await fetch(`/apps/api/filters?shop=${shop}`, {
+    const res = await fetch(`/apps/api/filters?shop=${encodeURIComponent(shop)}`, {
       headers: {
         'ngrok-skip-browser-warning': 'true',
       },
     });
+    if (!res.ok) {
+      console.error('Failed to fetch filters:', res.status);
+      return;
+    }
+
     const filters = await res.json();
+    if (!Array.isArray(filters)) return;
 
     const container = document.getElementById('ai-filters-root');
+    if (!container) return;
 
     filters.forEach((filter) => {
+      if (!filter?.key || !Array.isArray(filter.values)) return;
+
       const group = document.createElement('div');
       group.className = 'ai-filter-group';
 
-      let html = `<strong>${filter.name}</strong>`;
+      const heading = document.createElement('strong');
+      heading.textContent = filter.label || filter.key;
+      group.appendChild(heading);
 
       filter.values.forEach((val) => {
-        html += `
-        <label>
-          <input type="checkbox"
-                 data-filter="${filter.name}"
-                 value="${val}" />
-          ${val}
-        </label>
-      `;
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.dataset.filter = filter.key;
+        checkbox.value = val;
+        label.appendChild(checkbox);
+        label.appendChild(document.createTextNode(` ${val}`));
+        group.appendChild(label);
       });
 
-      group.innerHTML = html;
       container.appendChild(group);
     });
   });

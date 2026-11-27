@@ -1,5 +1,9 @@
 import prisma from "../db.server.js";
 import { authenticate } from "../shopify.server.js";
+import {
+  DEFAULT_DIVERSITY_PENALTY,
+  normalizeDiversity,
+} from "../utils/personalizationConfig.js";
 
 export const action = async ({ request }) => {
   const { session } = await authenticate.admin(request);
@@ -13,8 +17,8 @@ export const action = async ({ request }) => {
     },
   });
 
-  if (!store && !session) {
-    return { error: "Session is required" };
+  if (!store) {
+    return Response.json({ error: "Store not found" }, { status: 404 });
   }
 
   await prisma.store.update({
@@ -22,7 +26,7 @@ export const action = async ({ request }) => {
       id: store.id,
     },
     data: {
-      diversity: diversity ?? 0.0,
+      diversity: normalizeDiversity(diversity, DEFAULT_DIVERSITY_PENALTY),
     },
   });
 

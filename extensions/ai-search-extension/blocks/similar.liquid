@@ -224,9 +224,16 @@
         headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
         body: JSON.stringify({ shop, productId: currentProductId, limit }),
       });
-      const products = await res.json();
+      if (!res.ok) {
+        console.error('Similar products API error:', res.status);
+        return;
+      }
+
+      const products = await res.json().catch(() => []);
+      if (!Array.isArray(products)) return;
 
       const grid = document.getElementById('ai-similar-products-grid');
+      if (!grid) return;
       grid.innerHTML = '';
 
       // Loop through dummy data (swap dummyProducts for 'products' later)

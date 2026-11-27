@@ -29,7 +29,7 @@ const Complete = () => {
   const navigate = useNavigate();
 
   return (
-    <OnboardingLayout currentStep={7}>
+    <OnboardingLayout currentStep={8}>
       <Card>
         <BlockStack gap="600">
           <BlockStack gap="300" inlineAlign="center">

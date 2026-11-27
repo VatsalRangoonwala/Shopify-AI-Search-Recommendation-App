@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useLoaderData, useNavigate } from "react-router";
 import {
   BlockStack,
   Card,
@@ -18,16 +18,25 @@ import StatusSummary from "../components/data-quality/StatusSummary.jsx";
 import DataIssues from "../components/data-quality/Dataissues.jsx";
 import WeightModel from "../components/data-quality/Weightmodel.jsx";
 import { requireOnboarding } from "../utils/onboarding-guard.js";
+import {
+  DEFAULT_DIVERSITY_PENALTY,
+  normalizeDiversity,
+} from "../utils/personalizationConfig.js";
 
 export const loader = async ({ request }) => {
-  await requireOnboarding(request);
-  return null;
+  const { store } = await requireOnboarding(request);
+  return {
+    diversity: normalizeDiversity(store?.diversity, DEFAULT_DIVERSITY_PENALTY),
+  };
 };
 
 const DataQualityPage = () => {
   const navigate = useNavigate();
+  const loaderData = useLoaderData();
   const [checked, setChecked] = useState({});
-  const [diversity, setDiversity] = useState(0.0);
+  const [diversity, setDiversity] = useState(
+    String(loaderData?.diversity ?? DEFAULT_DIVERSITY_PENALTY),
+  );
 
   const handleToggle = (id) =>
     setChecked((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -39,7 +48,9 @@ const DataQualityPage = () => {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ diversity }),
+        body: JSON.stringify({
+          diversity: normalizeDiversity(diversity, DEFAULT_DIVERSITY_PENALTY),
+        }),
       });
       navigate("/app/onboarding/sync");
     } catch (error) {
@@ -144,12 +155,12 @@ const DataQualityPage = () => {
               label="Diversity Weight (0 to 1)"
               type="number"
               value={diversity}
-              onChange={(value) => setDiversity(parseFloat(value))}
+              onChange={(value) => setDiversity(value)}
               autoComplete="off"
               min={0}
               max={1}
-              step={0.1}
-              helpText="0 = Consistent, 1 = Highly diverse"
+              step={0.05}
+              helpText="0 = Consistent, 0.25 = Balanced default, 1 = Highly diverse"
             />
           </BlockStack>
         </Card>

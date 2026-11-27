@@ -89,7 +89,7 @@ const Storefront = () => {
           <Box paddingBlockStart="200">
             <Button
               variant="primary"
-              onClick={() => navigate("/app/onboarding/complete")}
+              onClick={() => navigate("/app/onboarding/ai")}
             >
               Continue
             </Button>

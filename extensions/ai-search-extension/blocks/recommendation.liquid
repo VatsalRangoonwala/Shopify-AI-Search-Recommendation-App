@@ -118,9 +118,16 @@ async function loadRecommendations() {
     }),
   });
 
-  const products = await res.json();
+  if (!res.ok) {
+    console.error('Recommendations API error:', res.status);
+    return;
+  }
+
+  const products = await res.json().catch(() => []);
+  if (!Array.isArray(products)) return;
 
   const container = document.getElementById('ai-recommendations-grid');
+  if (!container) return;
   container.innerHTML = "";
 
   products.forEach((p) => {

@@ -95,6 +95,9 @@
 
     const sort = document.getElementById('ai-sorting-select')?.value;
 
+    const grid = document.getElementById('ai-products-grid');
+    if (!grid) return;
+
     const res = await fetch(`/apps/api/search`, {
       method: 'POST',
       headers: {
@@ -102,11 +105,27 @@
         'ngrok-skip-browser-warning': 'true',
       },
       body: JSON.stringify({ shop, filters, sort, query }),
-    }).catch((err) => console.log('err:', err));
+    }).catch((err) => {
+      console.error('Search request error:', err);
+      return null;
+    });
 
-    const products = await res.json();
+    if (!res) {
+      grid.innerHTML = '';
+      return;
+    }
 
-    const grid = document.getElementById('ai-products-grid');
+    const payload = await res.json().catch(() => null);
+    if (!res.ok) {
+      console.error('Search API error:', res.status, payload?.error || '');
+      grid.innerHTML = '';
+      const msg = document.createElement('p');
+      msg.textContent = payload?.error || 'Unable to load search results.';
+      grid.appendChild(msg);
+      return;
+    }
+
+    const products = Array.isArray(payload) ? payload : [];
     grid.innerHTML = '';
 
     products.forEach((p) => {

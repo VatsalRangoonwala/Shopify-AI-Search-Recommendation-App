@@ -42,9 +42,10 @@ export async function getUserBehavior(storeId, sessionId, customerId = null) {
     }),
   ]);
 
+  // Reverse each slice so arrays are ordered oldest -> newest as required by /recommend recency weighting.
   return {
-    cart: cart.map((e) => e.productId).filter(Boolean),
-    viewed: viewed.map((e) => e.productId).filter(Boolean),
-    purchased: purchased.map((e) => e.productId).filter(Boolean),
+    cart: cart.map((e) => e.productId).filter(Boolean).reverse(),
+    viewed: viewed.map((e) => e.productId).filter(Boolean).reverse(),
+    purchased: purchased.map((e) => e.productId).filter(Boolean).reverse(),
   };
 }

@@ -37,17 +37,20 @@ export const action = async ({ request }) => {
 
   const normalized = normalizeWebhookProduct(
     payload,
-    normaliedProductType.productType,
+    normaliedProductType?.productType,
   );
   await productSyncQueue.add("webhook-product-create", {
     product: normalized,
     shop,
   });
 
-  await productSyncQueue.add("ai-sync", {
-    aiRes: [normalizeAIProduct(normalized)],
-    shop,
-  });
+  const aiProduct = normalizeAIProduct(normalized);
+  if (aiProduct) {
+    await productSyncQueue.add("ai-sync", {
+      aiRes: [aiProduct],
+      shop,
+    });
+  }
 
   return new Response("Queued");
 };

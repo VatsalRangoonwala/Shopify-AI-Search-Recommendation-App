@@ -1,6 +1,10 @@
 import prisma from "../db.server.js";
 import { aiSimilar } from "../services/ai.service.js";
 import { hydrateProducts } from "../services/recommendation.service.js";
+import {
+  DEFAULT_DIVERSITY_PENALTY,
+  normalizeDiversity,
+} from "../utils/personalizationConfig.js";
 
 export const action = async ({ request }) => {
   const body = await request.json();
@@ -25,7 +29,10 @@ export const action = async ({ request }) => {
       {
         filters: {},
         limit,
-        diversity_penalty: store.diversity,
+        diversity_penalty: normalizeDiversity(
+          store.diversity,
+          DEFAULT_DIVERSITY_PENALTY,
+        ),
       },
       { signal: request.signal },
     );

@@ -3,28 +3,28 @@ import { BlockStack, Card, Text, InlineStack, ProgressBar, Badge } from "@shopif
 
 const WEIGHTS = [
   {
-    label: "Purchase",
-    weight: 5.0,
-    pct: 100,
-    tone: "success",
-    badge: "Strongest signal",
-    desc: "Clearest indicator of intent",
-  },
-  {
     label: "Add to Cart",
     weight: 3.0,
-    pct: 60,
-    tone: "warning",
-    badge: "High intent",
-    desc: "Strong interest or active consideration",
+    pct: 100,
+    tone: "success",
+    badge: "Strongest active intent",
+    desc: "High active consideration signal leading recommendations",
   },
   {
     label: "View",
-    weight: 1.0,
-    pct: 20,
+    weight: 2.0,
+    pct: 67,
     tone: "info",
-    badge: "General interest",
-    desc: "Passive engagement signal",
+    badge: "Active browsing",
+    desc: "Recent browsing intent weighted ahead of past orders",
+  },
+  {
+    label: "Purchase",
+    weight: 1.0,
+    pct: 33,
+    tone: "warning",
+    badge: "Fulfilled intent",
+    desc: "Default retail weight (customizable for replenishment stores)",
   },
 ];
 

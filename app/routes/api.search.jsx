@@ -44,6 +44,19 @@ export const action = async ({ request }) => {
         products = await hydrateProducts(store.id, aiResults);
         return products;
       } catch (err) {
+        if (err?.status === 400) {
+          let detail = "Invalid search filter or unregistered attribute";
+          try {
+            const parsed = err.body ? JSON.parse(err.body) : null;
+            if (parsed?.detail) detail = parsed.detail;
+            else if (err.body) detail = err.body;
+          } catch {
+            if (err.body) detail = err.body;
+          }
+          console.warn(`AI search returned 400 for ${shop}:`, detail);
+          return Response.json({ error: detail }, { status: 400 });
+        }
+
         console.error("AI search failed → fallback to DB", err);
 
         return await prisma.product.findMany({
