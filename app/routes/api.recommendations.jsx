@@ -5,6 +5,7 @@ import {
   PRODUCT_CARD_SELECT,
 } from "../services/recommendation.service.js";
 import { getUserBehavior } from "../services/personalization.service.js";
+import { resolveStoreRecommendationParams } from "../utils/personalizationConfig.js";
 
 export const action = async ({ request }) => {
   const body = await request.json();
@@ -18,13 +19,18 @@ export const action = async ({ request }) => {
     select: {
       id: true,
       diversity: true,
+      storeType: true,
+      excludePurchased: true,
+      recommendWeights: true,
     },
   });
 
   if (!store) return [];
 
-  // 🔥 Step 1: Extract behavior
+  // 🔥 Step 1: Extract behavior (ordered oldest -> newest)
   const behavior = await getUserBehavior(store.id, sessionId);
+  const { weights, exclude_purchased, diversity_penalty } =
+    resolveStoreRecommendationParams(store);
 
   let aiResults;
 
@@ -33,17 +39,19 @@ export const action = async ({ request }) => {
     aiResults = await aiRecommend(
       shop,
       {
-        viewed_ids: behavior.viewed.slice(0, 10),
-        added_to_cart_ids: behavior.cart.slice(0, 10),
-        purchased_ids: behavior.purchased.slice(0, 10),
+        viewed_ids: behavior.viewed.slice(-10),
+        added_to_cart_ids: behavior.cart.slice(-10),
+        purchased_ids: behavior.purchased.slice(-10),
+        exclude_purchased,
+        weights,
         filters: normalizeAi,
         limit: 12,
-        diversity_penalty: store.diversity,
+        diversity_penalty,
       },
       { signal: request.signal },
     );
   } catch (err) {
-    console.log("AI failed → fallback");
+    console.error("AI recommend failed → fallback to DB", err);
 
     return fallbackProducts(store.id);
   }
