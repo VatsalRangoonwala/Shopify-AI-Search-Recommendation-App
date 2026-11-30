@@ -3,12 +3,14 @@ import { aiSearch, normalizeAiFilters } from "../services/ai.service.js";
 import {
   hydrateProducts,
   PRODUCT_CARD_SELECT,
+  resolveExplicitSorting,
+  sortProductsByConfig,
 } from "../services/recommendation.service.js";
 
 export const action = async ({ request }) => {
   try {
     const body = await request.json();
-    const { shop, query, filters = {} } = body;
+    const { shop, query, filters = {}, sort } = body;
 
     // 🔹 1. Get Store
     const store = await prisma.store.findUnique({
@@ -30,6 +32,8 @@ export const action = async ({ request }) => {
     // 🔥 3. SEARCH FLOW (when query exists)
     // =========================================================
     if (query && query.trim().length > 0) {
+      const sortingConfig = await resolveExplicitSorting(store.id, sort);
+
       try {
         const aiResults = await aiSearch(
           shop,
@@ -42,7 +46,7 @@ export const action = async ({ request }) => {
         );
 
         products = await hydrateProducts(store.id, aiResults);
-        return products;
+        return sortProductsByConfig(products, sortingConfig);
       } catch (err) {
         if (err?.status === 400) {
           let detail = "Invalid search filter or unregistered attribute";
@@ -63,7 +67,9 @@ export const action = async ({ request }) => {
           where: {
             storeId: store.id,
           },
-          orderBy: { createdAt: "desc" },
+          orderBy: sortingConfig
+            ? { [sortingConfig.field]: sortingConfig.order }
+            : { createdAt: "desc" },
           take: 12,
           select: PRODUCT_CARD_SELECT,
         });

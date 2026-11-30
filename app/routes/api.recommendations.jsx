@@ -3,6 +3,8 @@ import { aiRecommend, normalizeAiFilters } from "../services/ai.service.js";
 import {
   hydrateProducts,
   PRODUCT_CARD_SELECT,
+  resolveExplicitSorting,
+  sortProductsByConfig,
 } from "../services/recommendation.service.js";
 import { getUserBehavior } from "../services/personalization.service.js";
 import { resolveStoreRecommendationParams } from "../utils/personalizationConfig.js";
@@ -10,7 +12,7 @@ import { resolveStoreRecommendationParams } from "../utils/personalizationConfig
 export const action = async ({ request }) => {
   const body = await request.json();
 
-  const { shop, sessionId, filters = {} } = body;
+  const { shop, sessionId, filters = {}, sort } = body;
 
   const normalizeAi = normalizeAiFilters(filters);
 
@@ -27,8 +29,11 @@ export const action = async ({ request }) => {
 
   if (!store) return [];
 
-  // 🔥 Step 1: Extract behavior (ordered oldest -> newest)
-  const behavior = await getUserBehavior(store.id, sessionId);
+  // 🔥 Step 1: Extract behavior (ordered oldest -> newest) & resolve explicit sort
+  const [behavior, sortingConfig] = await Promise.all([
+    getUserBehavior(store.id, sessionId),
+    resolveExplicitSorting(store.id, sort),
+  ]);
   const { weights, exclude_purchased, diversity_penalty } =
     resolveStoreRecommendationParams(store);
 
@@ -53,7 +58,7 @@ export const action = async ({ request }) => {
   } catch (err) {
     console.error("AI recommend failed → fallback to DB", err);
 
-    return fallbackProducts(store.id);
+    return fallbackProducts(store.id, sortingConfig);
   }
 
   // 🔥 Step 3: Hydrate
@@ -61,17 +66,21 @@ export const action = async ({ request }) => {
 
   // 🔥 Step 4: Fallback if empty
   if (!products.length) {
-    return fallbackProducts(store.id);
+    return fallbackProducts(store.id, sortingConfig);
   }
 
-  return products;
+  return sortProductsByConfig(products, sortingConfig);
 };
 
 // 🔥 fallback logic
-async function fallbackProducts(storeId) {
+async function fallbackProducts(storeId, sortingConfig) {
+  const orderBy = sortingConfig
+    ? { [sortingConfig.field]: sortingConfig.order }
+    : { createdAt: "desc" };
+
   return prisma.product.findMany({
     where: { storeId },
-    orderBy: { createdAt: "desc" },
+    orderBy,
     take: 12,
     select: PRODUCT_CARD_SELECT,
   });
