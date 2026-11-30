@@ -1,4 +1,4 @@
-import { getCache, setCache } from "../utils/cache.js";
+import { deleteCacheByPattern, getCache, setCache } from "../utils/cache.js";
 
 const AI_BASE_URL = process.env.AI_BASE_URL;
 const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS || 20000);
@@ -322,6 +322,11 @@ export async function registerAttributeInAI(
   return response.json();
 }
 
+export async function invalidateAiCacheForShop(shop) {
+  if (!shop) return 0;
+  return deleteCacheByPattern(`ai:*:${shop}:*`);
+}
+
 // Store Teardown / Deletion (Drops isolated Qdrant collection & Meilisearch index in <10ms)
 export async function deleteStoreInAI(shop) {
   if (!AI_BASE_URL) return null;
@@ -331,15 +336,13 @@ export async function deleteStoreInAI(shop) {
     path,
     {
       headers: getAiAdminHeaders(),
-      timeoutMs: null,
     },
   );
 
   if (!response.ok) {
-    const err = await response.text();
+    const err = await response.text().catch(() => "");
     logAiHttpError("DELETE", path, response.status, durationMs, err, logEnabled);
-    console.error(`Failed to delete store in AI (${response.status}):`, err);
-    return null;
+    throw buildAiHttpError("Failed to delete store in AI", response, err);
   }
 
   const data = await response.json();

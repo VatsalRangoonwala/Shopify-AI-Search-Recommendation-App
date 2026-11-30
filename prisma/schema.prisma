@@ -155,7 +155,7 @@ model Sorting {
   position Int
   isActive Boolean @default(true)
 
-  store Store @relation(fields: [storeId], references: [id])
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
 }
 
 model Event {
@@ -168,7 +168,7 @@ model Event {
   value      Float?   
   timestamp  DateTime @default(now())
 
-  store Store @relation(fields: [storeId], references: [id])
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
 
   @@index([storeId, sessionId, timestamp])
   @@index([storeId, customerId, timestamp])
@@ -196,5 +196,5 @@ model SyncJob {
 
   createdAt          DateTime @default(now())
 
-  store Store @relation(fields: [storeId], references: [id])
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
 }

@@ -34,3 +34,28 @@ export async function setCache(key, value, ttl = 300) {
     // Cache failures should never block storefront responses.
   }
 }
+
+export async function deleteCacheByPattern(pattern) {
+  if (!pattern) return 0;
+
+  let deleted = 0;
+  let cursor = "0";
+
+  try {
+    do {
+      const [nextCursor, keys] = await withTimeout(
+        redis.scan(cursor, "MATCH", pattern, "COUNT", 100),
+        1000,
+      );
+      cursor = nextCursor;
+
+      if (keys.length > 0) {
+        deleted += await withTimeout(redis.del(...keys), 1000);
+      }
+    } while (cursor !== "0");
+  } catch {
+    // Cache failures should never block store cleanup.
+  }
+
+  return deleted;
+}
