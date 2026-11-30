@@ -68,6 +68,7 @@
           </div>
         </div>
         <div id="ai-products-grid" class="ecom-product-grid"></div>
+        <div id="ai-products-empty" class="ecom-empty-state" style="display: none;" role="status" aria-live="polite"></div>
         <div id="ai-pagination" class="ecom-pagination" style="margin-top: 24px;"></div>
       </div>
     </section>
@@ -620,6 +621,40 @@
     min-width: 72px;
     text-align: center;
   }
+  .ecom-empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 48px 24px;
+    border: 1px dashed var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-bg-light);
+    gap: 10px;
+  }
+  .ecom-empty-state-title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+    color: var(--color-text-main);
+  }
+  .ecom-empty-state-message {
+    margin: 0;
+    max-width: 480px;
+    color: var(--color-text-light);
+  }
+  .ecom-empty-state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 8px;
+  }
+  .ecom-empty-state-actions button {
+    flex: 0 0 auto;
+    padding: 10px 18px;
+  }
 </style>
 
 <script>
@@ -744,6 +779,7 @@
     const recGrid = document.getElementById('ai-recommended-grid');
     const pagination = document.getElementById('ai-pagination');
     const recSection = document.getElementById('ai-recommended-section');
+    const emptyState = document.getElementById('ai-products-empty');
 
     if (!shell) return;
 
@@ -756,10 +792,151 @@
       if (recGrid) recGrid.innerHTML = '';
       if (pagination) pagination.innerHTML = '';
       if (recSection) recSection.style.display = 'none';
+      if (emptyState) emptyState.style.display = 'none';
     }
 
     shell.classList.toggle('is-loading', isLoading);
     shell.setAttribute('aria-busy', isLoading ? 'true' : 'false');
+  }
+
+  function hasActiveFilters() {
+    if (document.querySelector('input[type="checkbox"][data-filter]:checked')) {
+      return true;
+    }
+
+    let sliderModified = false;
+    document.querySelectorAll('.ecom-slider-group').forEach((group) => {
+      const rangeMin = group.querySelector('.range-min');
+      const rangeMax = group.querySelector('.range-max');
+      const inputMin = group.querySelector('.slider-input-min');
+      const inputMax = group.querySelector('.slider-input-max');
+      if (!rangeMin || !rangeMax || !inputMin || !inputMax) return;
+      if (
+        Number(inputMin.value) !== parseInt(rangeMin.min, 10) ||
+        Number(inputMax.value) !== parseInt(rangeMax.max, 10)
+      ) {
+        sliderModified = true;
+      }
+    });
+
+    return sliderModified;
+  }
+
+  function resetAllFilters() {
+    document.querySelectorAll('input[type="checkbox"][data-filter]:checked').forEach((input) => {
+      input.checked = false;
+    });
+
+    document.querySelectorAll('.ecom-slider-group').forEach((group) => {
+      const rangeMin = group.querySelector('.range-min');
+      const rangeMax = group.querySelector('.range-max');
+      const inputMin = group.querySelector('.slider-input-min');
+      const inputMax = group.querySelector('.slider-input-max');
+      const rangeFill = group.querySelector('.range-fill');
+      if (!rangeMin || !rangeMax || !inputMin || !inputMax) return;
+
+      rangeMin.value = rangeMin.min;
+      rangeMax.value = rangeMax.max;
+      inputMin.value = rangeMin.min;
+      inputMax.value = rangeMax.max;
+
+      if (rangeFill && Number(rangeMin.max) > 0) {
+        const minNum = Number(rangeMin.min) || 0;
+        const maxNum = Number(rangeMax.max) || 0;
+        const spanMax = Number(rangeMin.max) || 1;
+        rangeFill.style.left = (minNum / spanMax) * 100 + '%';
+        rangeFill.style.width = ((maxNum - minNum) / spanMax) * 100 + '%';
+      }
+    });
+  }
+
+  function hideEmptyState() {
+    const emptyState = document.getElementById('ai-products-empty');
+    if (emptyState) {
+      emptyState.style.display = 'none';
+      emptyState.innerHTML = '';
+    }
+  }
+
+  function showEmptyState({ query = '', hasFilters = false, isError = false, errorMessage = '' } = {}) {
+    const emptyState = document.getElementById('ai-products-empty');
+    const pagination = document.getElementById('ai-pagination');
+    if (!emptyState) return;
+    if (pagination) pagination.innerHTML = '';
+
+    emptyState.innerHTML = '';
+
+    const title = document.createElement('h3');
+    title.className = 'ecom-empty-state-title';
+    title.textContent = isError ? 'Unable to load products' : 'No products found';
+
+    const message = document.createElement('p');
+    message.className = 'ecom-empty-state-message';
+
+    if (isError) {
+      message.textContent =
+        errorMessage || 'Something went wrong while fetching products. Please try again.';
+    } else if (query && hasFilters) {
+      message.textContent = `No products match "${query}" with the selected filters. Try adjusting or clearing your filters.`;
+    } else if (query) {
+      message.textContent = `No products match "${query}". Try searching with a different keyword.`;
+    } else if (hasFilters) {
+      message.textContent = 'No products match the selected filters. Try adjusting or clearing your filters.';
+    } else {
+      message.textContent = 'No products are currently available.';
+    }
+
+    emptyState.appendChild(title);
+    emptyState.appendChild(message);
+
+    const actions = document.createElement('div');
+    actions.className = 'ecom-empty-state-actions';
+
+    if (isError) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn-primary';
+      retryBtn.textContent = 'Try again';
+      retryBtn.addEventListener('click', () => {
+        setProductsLoading(true, activeSearchQuery ? 'Searching products...' : 'Loading products...');
+        refreshProductListing(1);
+      });
+      actions.appendChild(retryBtn);
+    } else {
+      if (hasFilters) {
+        const clearFiltersBtn = document.createElement('button');
+        clearFiltersBtn.type = 'button';
+        clearFiltersBtn.className = 'btn-primary';
+        clearFiltersBtn.textContent = 'Clear filters';
+        clearFiltersBtn.addEventListener('click', () => {
+          resetAllFilters();
+          setProductsLoading(true, activeSearchQuery ? 'Searching products...' : 'Updating products...');
+          refreshProductListing(1);
+        });
+        actions.appendChild(clearFiltersBtn);
+      }
+
+      if (query) {
+        const clearSearchBtn = document.createElement('button');
+        clearSearchBtn.type = 'button';
+        clearSearchBtn.className = hasFilters ? 'btn-secondary' : 'btn-primary';
+        clearSearchBtn.textContent = 'Clear search';
+        clearSearchBtn.addEventListener('click', () => {
+          const searchInput = document.getElementById('search-input');
+          if (searchInput) searchInput.value = '';
+          activeSearchQuery = '';
+          setProductsLoading(true, 'Loading products...');
+          loadPaginatedProducts(1);
+        });
+        actions.appendChild(clearSearchBtn);
+      }
+    }
+
+    if (actions.children.length > 0) {
+      emptyState.appendChild(actions);
+    }
+
+    emptyState.style.display = 'flex';
   }
 
   function getSearchInputValue() {
@@ -1020,27 +1197,47 @@
         signal: searchController.signal,
       });
 
-      const products = await res.json();
+      const payload = await res.json().catch(() => null);
 
       if (searchController.signal.aborted || currentSearchController !== searchController) {
+        return;
+      }
+
+      if (!res.ok || !Array.isArray(payload)) {
+        const grid = document.getElementById('ai-products-grid');
+        if (grid) grid.innerHTML = '';
+        if (recSection) recSection.style.display = 'none';
+        if (pagination) pagination.innerHTML = '';
+        showEmptyState({
+          query,
+          hasFilters: hasActiveFilters(),
+          isError: true,
+          errorMessage: payload?.error || 'Failed to search products. Please try again.',
+        });
         return;
       }
 
       if (recSection) recSection.style.display = 'none';
       if (pagination) pagination.innerHTML = '';
       const grid = document.getElementById('ai-products-grid');
-
-      const fragment = document.createDocumentFragment();
-
-      products.forEach((p) => {
-        const card = createProductCardElement(p);
-        fragment.appendChild(card);
-      });
-      grid.innerHTML = ''; // clear once
-      grid.appendChild(fragment); // append once
+      if (grid) {
+        renderProductCards(grid, payload);
+      }
+      if (payload.length === 0) {
+        showEmptyState({ query, hasFilters: hasActiveFilters() });
+      } else {
+        hideEmptyState();
+      }
     } catch (err) {
       if (err.name === 'AbortError') return;
       console.error('Product fetch failed:', err);
+      const grid = document.getElementById('ai-products-grid');
+      if (grid) grid.innerHTML = '';
+      showEmptyState({
+        query,
+        hasFilters: hasActiveFilters(),
+        isError: true,
+      });
     } finally {
       if (currentSearchController === searchController) {
         currentSearchController = null;
@@ -1221,10 +1418,15 @@
         }
 
         renderProductCards(grid, visibleProducts);
-        renderPagination(page, {
-          hasNextPage,
-          hasPreviousPage: false,
-        });
+        if (visibleProducts.length === 0 && recommendedProductsCache.length === 0) {
+          showEmptyState({ query: '', hasFilters: hasActiveFilters() });
+        } else {
+          hideEmptyState();
+          renderPagination(page, {
+            hasNextPage,
+            hasPreviousPage: false,
+          });
+        }
         return;
       }
 
@@ -1244,10 +1446,15 @@
 
       if (recSection) recSection.style.display = 'none';
       renderProductCards(grid, pageData.products);
-      renderPagination(pageData.page || page, {
-        hasNextPage: pageData.hasNextPage,
-        hasPreviousPage: pageData.hasPreviousPage,
-      });
+      if (pageData.products.length === 0) {
+        showEmptyState({ query: '', hasFilters: hasActiveFilters() });
+      } else {
+        hideEmptyState();
+        renderPagination(pageData.page || page, {
+          hasNextPage: pageData.hasNextPage,
+          hasPreviousPage: pageData.hasPreviousPage,
+        });
+      }
     } catch (err) {
       if (err.name === 'AbortError') return;
       console.error('Failed to load paginated products', err);
