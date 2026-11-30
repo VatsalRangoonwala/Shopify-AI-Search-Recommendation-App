@@ -1,13 +1,24 @@
+import prisma from "../db.server.js";
 import { authenticate } from "../shopify.server.js";
-import { productSyncQueue } from "../queues/queue.js";
+import { generateStoreFilters } from "../services/filter.service.js";
 
 export const loader = async ({ request }) => {
   try {
     const { session } = await authenticate.admin(request);
 
-    await productSyncQueue.add("filter-sync", {
-      shop: session.shop,
+    const store = await prisma.store.findUnique({
+      where: { shop: session.shop },
+      select: { id: true },
     });
+
+    if (!store) {
+      return Response.json(
+        { success: false, error: "Store not found" },
+        { status: 404 },
+      );
+    }
+
+    await generateStoreFilters(store.id);
 
     return { success: true };
   } catch (error) {

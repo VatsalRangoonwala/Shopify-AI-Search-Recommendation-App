@@ -295,7 +295,7 @@ export async function decrementFilterValue(
     return;
   }
 
-  const normalizedValue = normalizeValue(value);
+  const normalizedValue = String(value ?? "").trim();
   if (!normalizedValue) return null;
 
   let whereCondition = {
@@ -306,6 +306,8 @@ export async function decrementFilterValue(
   // 🔥 SYSTEM FIELDS
   if (normalizedKey === "brand") {
     whereCondition.vendor = normalizedValue;
+  } else if (normalizedKey === "productType") {
+    whereCondition.productType = normalizedValue;
   } else if (normalizedKey === "availability") {
     whereCondition.availableForSale = normalizedValue === "In Stock";
   }
@@ -435,9 +437,15 @@ export async function incrementFilterValue(storeId, key, value, isFirstValue) {
   // ----------------------------
   // NORMAL FILTERS
   // ----------------------------
-  const normalizedValue = normalizeValue(value);
+  const normalizedValue = String(value ?? "").trim();
 
   if (!normalizedValue) return null;
+
+  const systemFieldMap = {
+    brand: "vendor",
+    productType: "productType",
+    availability: "availableForSale",
+  };
 
   // Filter exists already
   if (existingFilter) {
@@ -468,10 +476,8 @@ export async function incrementFilterValue(storeId, key, value, isFirstValue) {
       storeId,
       key: normalizedKey,
       label: toLabel(normalizedKey),
-      source: ["brand", "productType", "availability"].includes(normalizedKey)
-        ? "system"
-        : "attribute",
-      sourceField: normalizedKey,
+      source: systemFieldMap[normalizedKey] ? "system" : "attribute",
+      sourceField: systemFieldMap[normalizedKey] || normalizedKey,
       values: [normalizedValue],
       productCount: 1,
       uniqueCount: 1,
@@ -541,6 +547,18 @@ export function extractFilterableValues(product, productIdRef) {
   if (product.vendor) {
     addFilterValue("brand", "Brand", product.vendor, "system", "vendor");
     filterMap.get("brand")?.productIds.add(productIdRef);
+  }
+
+  // Product Type / Category
+  if (product.productType) {
+    addFilterValue(
+      "productType",
+      "Product Type",
+      product.productType,
+      "system",
+      "productType",
+    );
+    filterMap.get("productType")?.productIds.add(productIdRef);
   }
 
   // Availability
@@ -646,6 +664,15 @@ export async function generateStoreFilters(storeId) {
     isVisible: true,
     position: 0,
   }));
+
+  // Remove stale filters no longer present in any product
+  const activeKeys = filters.map((f) => f.key);
+  await prisma.filter.deleteMany({
+    where: {
+      storeId,
+      ...(activeKeys.length > 0 ? { key: { notIn: activeKeys } } : {}),
+    },
+  });
 
   // Upsert filters
   for (const filter of filters) {

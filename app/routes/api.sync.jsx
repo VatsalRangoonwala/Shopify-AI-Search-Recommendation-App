@@ -48,17 +48,6 @@ export const action = async ({ request }) => {
     },
   });
 
-  const normalizedRecord = await prisma.normalizedValue.findUnique({
-    where: {
-      storeId: store.id,
-    },
-    select: {
-      productType: true,
-    },
-  });
-
-  const normalizedCategoryMap = normalizedRecord?.productType || null;
-
   let cursor = null;
   let total = 0;
   let aiBuffer = [];
@@ -84,7 +73,6 @@ export const action = async ({ request }) => {
     const { products, nextCursor, hasNextPage } = await fetchProductsBatch(
       admin,
       cursor,
-      normalizedCategoryMap,
     );
 
     total += products.length;

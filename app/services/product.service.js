@@ -188,36 +188,7 @@ export function resolveCanonicalValue(existingValues, newValue) {
   return newValue;
 }
 
-export function normalizeProductType(productType, types) {
-  if (!productType || !types) return productType;
-  const groups =
-    types?.productType && typeof types.productType === "object"
-      ? types.productType
-      : types;
-  const target = String(productType).trim().toLowerCase();
-
-  for (const [canonicalType, values] of Object.entries(groups)) {
-    if (Array.isArray(values)) {
-      if (
-        values.some(
-          (v) =>
-            typeof v === "string" && v.trim().toLowerCase() === target,
-        )
-      ) {
-        return canonicalType;
-      }
-    } else if (
-      typeof values === "string" &&
-      values.trim().toLowerCase() === target
-    ) {
-      return canonicalType;
-    }
-  }
-  return productType;
-}
-
 export function buildProductAttributes({
-  product = {},
   variants = [],
   metafields = [],
   options = [],
@@ -244,8 +215,6 @@ export function buildProductAttributes({
       existingValues.push(canonical);
     }
   };
-
-  addValue("productType", product.productType);
 
   // 1. variant selectedOptions (GraphQL best source)
   for (const variant of variants) {
@@ -277,7 +246,7 @@ export function buildProductAttributes({
   return attributes;
 }
 
-export function normalizeShopifyProduct(product, types) {
+export function normalizeShopifyProduct(product) {
   const variants = product.variants?.edges?.map((v) => v.node) || [];
   const images = product.images?.edges?.map((img) => img.node) || [];
   const metafields = product.metafields?.edges?.map((m) => m.node) || [];
@@ -285,10 +254,10 @@ export function normalizeShopifyProduct(product, types) {
     ...variant,
     id: extractShopifyId(variant.id),
   }));
-  const normalizedProductType = normalizeProductType(
-    product.productType,
-    types,
-  );
+  const productType =
+    typeof product.productType === "string"
+      ? product.productType.trim() || null
+      : null;
 
   const prices = variants
     .map((v) => parseFloat(v.price || 0))
@@ -306,7 +275,6 @@ export function normalizeShopifyProduct(product, types) {
   const availableForSale = variants.some((v) => v.availableForSale);
 
   const attributes = buildProductAttributes({
-    product,
     variants,
     metafields,
     options: product.options || [],
@@ -321,7 +289,7 @@ export function normalizeShopifyProduct(product, types) {
     description: product.description || null,
     bodyHtml: product.descriptionHtml || null,
     vendor: product.vendor || null,
-    productType: normalizedProductType || null,
+    productType,
     tags: product.tags || [],
     status: product.status || null,
 
@@ -349,7 +317,7 @@ export function normalizeShopifyProduct(product, types) {
   };
 }
 
-export function normalizeWebhookProduct(product, types) {
+export function normalizeWebhookProduct(product) {
   const variants = product.variants || [];
   const images = product.images || [];
   const metafields = product.metafields || []; // usually not included in webhook unless fetched separately
@@ -369,10 +337,10 @@ export function normalizeWebhookProduct(product, types) {
   );
 
   const availableForSale = variants.some((v) => v.available);
-  const normalizedProductType = normalizeProductType(
-    product.product_type,
-    types,
-  );
+  const productType =
+    typeof product.product_type === "string"
+      ? product.product_type.trim() || null
+      : null;
 
   const normalizedVariants = variants.map((variant) => ({
     ...variant,
@@ -391,7 +359,6 @@ export function normalizeWebhookProduct(product, types) {
   }));
 
   const attributes = buildProductAttributes({
-    product,
     variants: normalizedVariants,
     metafields,
     options,
@@ -406,7 +373,7 @@ export function normalizeWebhookProduct(product, types) {
     description: product.body_html || null,
     bodyHtml: product.body_html || null,
     vendor: product.vendor || null,
-    productType: normalizedProductType || null,
+    productType,
     tags: Array.isArray(product.tags)
       ? product.tags
       : typeof product.tags === "string"
@@ -441,7 +408,7 @@ export function normalizeWebhookProduct(product, types) {
   };
 }
 
-export async function fetchProductsBatch(admin, cursor = null, productType) {
+export async function fetchProductsBatch(admin, cursor = null) {
   const query = `
     query GetProducts($cursor: String) {
       products(first: 50, after: $cursor) {
@@ -538,43 +505,8 @@ export async function fetchProductsBatch(admin, cursor = null, productType) {
   const edges = data?.data?.products?.edges || [];
 
   return {
-    products: edges.map((edge) =>
-      normalizeShopifyProduct(edge.node, productType),
-    ),
+    products: edges.map((edge) => normalizeShopifyProduct(edge.node)),
     nextCursor: edges.length ? edges[edges.length - 1].cursor : null,
     hasNextPage: data?.data?.products?.pageInfo?.hasNextPage || false,
   };
-}
-
-export async function fetchProductType(admin) {
-  const query = `query GetProducts($cursor: String) {
-  products(first: 250, after: $cursor) {
-    edges {
-      cursor
-      node {
-        productType
-      }
-    }
-    pageInfo {
-      hasNextPage
-      }
-    }
-  }`;
-
-  let cursor = null;
-  let allProductTypes = [];
-  let hasNextPage = true;
-
-  while (hasNextPage) {
-    const response = await admin.graphql(query, {
-      variables: { cursor },
-    });
-    const data = await response.json();
-    const edges = data?.data?.products?.edges || [];
-    allProductTypes.push(...edges.map((p) => p.node.productType));
-
-    cursor = edges.length ? edges[edges.length - 1].cursor : null;
-    hasNextPage = data?.data?.products?.pageInfo?.hasNextPage || false;
-  }
-  return [...new Set(allProductTypes.filter((t) => typeof t === "string" && t.trim().length > 0))];
 }

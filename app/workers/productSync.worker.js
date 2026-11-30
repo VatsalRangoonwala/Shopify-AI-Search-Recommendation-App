@@ -8,10 +8,6 @@ import {
   updateFiltersForProductChange,
 } from "../services/filter.service.js";
 import {
-  fetchProductType,
-  normalizeWebhookProduct,
-} from "../services/product.service.js";
-import {
   onboardStoreInAI,
   syncProductsInAI,
 } from "../services/ai.service.js";
@@ -86,69 +82,7 @@ const worker = new Worker(
 
     switch (job.name) {
       case "clean-productType": {
-        const { storeId, allType } = job.data;
-        if (!process.env.AI_BASE_URL) {
-          console.warn("⚠️ AI_BASE_URL is not set. Skipping normalize-attributes.");
-          break;
-        }
-
-        const categories = (allType || []).filter(
-          (t) => typeof t === "string" && t.trim().length > 0,
-        );
-
-        if (!categories.length) {
-          console.log("ℹ️ No valid categories to normalize.");
-          break;
-        }
-
-        try {
-          const response = await fetch(
-            `${process.env.AI_BASE_URL}/utils/normalize-attributes`,
-            {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify({
-                attributes: {
-                  category: categories,
-                },
-              }),
-            },
-          );
-
-          if (!response.ok) {
-            const errText = await response.text();
-            console.error(
-              `❌ Failed to normalize attributes (${response.status}):`,
-              errText,
-            );
-            break;
-          }
-
-          const data = await response.json();
-          const categoryGroups =
-            data?.normalized_groups?.category || data?.normalized_groups || null;
-
-          if (categoryGroups && Object.keys(categoryGroups).length > 0) {
-            await prisma.normalizedValue.upsert({
-              where: {
-                storeId,
-              },
-              update: {
-                productType: categoryGroups,
-              },
-              create: {
-                storeId,
-                productType: categoryGroups,
-              },
-            });
-            console.log(`✅ Normalized categories updated for storeId: ${storeId}`);
-          }
-        } catch (err) {
-          console.error("❌ Error calling /utils/normalize-attributes:", err);
-        }
-
+        // Legacy no-op so any previously queued jobs drain cleanly.
         break;
       }
 

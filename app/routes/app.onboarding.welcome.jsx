@@ -46,13 +46,8 @@ const features = [
 const Welcome = () => {
   const navigate = useNavigate();
 
-  const normalizeProductType = async () => {
-    try {
-      await fetch("/api/onboarding/welcome").catch((err) => console.log(err));
-      navigate("/app/onboarding/data-quality")
-    } catch (error) {
-      console.log(error);
-    }
+  const handleStartSetup = () => {
+    navigate("/app/onboarding/data-quality");
   };
 
   return (
@@ -103,7 +98,7 @@ const Welcome = () => {
             <Button
               variant="primary"
               size="large"
-              onClick={() => normalizeProductType()}
+              onClick={handleStartSetup}
             >
               Start Setup
             </Button>
