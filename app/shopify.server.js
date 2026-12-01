@@ -117,42 +117,139 @@ async function enableTrackingPixel(admin, shop) {
   return createData.webPixelCreate.webPixel;
 }
 
-async function registerWebhookSubscription(admin, topic, callbackPath) {
+const PRODUCT_WEBHOOK_TOPICS = [
+  { topic: "PRODUCTS_CREATE", callbackPath: "/webhooks/products/create" },
+  { topic: "PRODUCTS_UPDATE", callbackPath: "/webhooks/products/update" },
+  { topic: "PRODUCTS_DELETE", callbackPath: "/webhooks/products/delete" },
+];
+
+async function listProductWebhookSubscriptions(admin) {
+  const data = await runAdminGraphql(
+    admin,
+    `#graphql
+      query ListProductWebhooks($topics: [WebhookSubscriptionTopic!]) {
+        webhookSubscriptions(first: 20, topics: $topics) {
+          edges {
+            node {
+              id
+              topic
+              endpoint {
+                __typename
+                ... on WebhookHttpEndpoint {
+                  callbackUrl
+                }
+              }
+            }
+          }
+        }
+      }
+    `,
+    { topics: PRODUCT_WEBHOOK_TOPICS.map(({ topic }) => topic) },
+  );
+
+  return (data?.webhookSubscriptions?.edges || []).map((edge) => edge.node);
+}
+
+async function ensureProductWebhookSubscriptions(admin) {
   if (!appUrl) {
     throw new Error(
       "Missing SHOPIFY_APP_URL/APP_URL. Cannot register webhook subscriptions.",
     );
   }
 
-  const data = await runAdminGraphql(
-    admin,
-    `#graphql
-      mutation RegisterWebhook {
-        webhookSubscriptionCreate(
-          topic: ${topic}
+  const normalizedBaseUrl = appUrl.replace(/\/+$/, "");
+  const existing = await listProductWebhookSubscriptions(admin);
+  const existingByTopic = new Map();
+  for (const sub of existing) {
+    if (!existingByTopic.has(sub.topic)) {
+      existingByTopic.set(sub.topic, sub);
+    }
+  }
+
+  for (const { topic, callbackPath } of PRODUCT_WEBHOOK_TOPICS) {
+    const targetUrl = `${normalizedBaseUrl}${callbackPath}`;
+    const current = existingByTopic.get(topic);
+    const currentUrl =
+      current?.endpoint?.__typename === "WebhookHttpEndpoint"
+        ? current.endpoint.callbackUrl
+        : null;
+
+    if (current && currentUrl === targetUrl) {
+      continue;
+    }
+
+    if (current?.id) {
+      const updateData = await runAdminGraphql(
+        admin,
+        `#graphql
+          mutation UpdateWebhook($id: ID!, $webhookSubscription: WebhookSubscriptionInput!) {
+            webhookSubscriptionUpdate(
+              id: $id
+              webhookSubscription: $webhookSubscription
+            ) {
+              webhookSubscription {
+                id
+              }
+              userErrors {
+                field
+                message
+              }
+            }
+          }
+        `,
+        {
+          id: current.id,
           webhookSubscription: {
-            callbackUrl: "${appUrl}${callbackPath}"
-            format: JSON
-          }
-        ) {
-          webhookSubscription {
-            id
-          }
-          userErrors {
-            field
-            message
+            callbackUrl: targetUrl,
+            format: "JSON",
+          },
+        },
+      );
+
+      const updateErrors = updateData.webhookSubscriptionUpdate.userErrors || [];
+      const remainingUpdateErrors = updateErrors.filter(
+        (err) => !err?.message?.toLowerCase().includes("already been taken"),
+      );
+      assertNoUserErrors(
+        remainingUpdateErrors,
+        `webhookSubscriptionUpdate(${topic})`,
+      );
+      continue;
+    }
+
+    const createData = await runAdminGraphql(
+      admin,
+      `#graphql
+        mutation RegisterWebhook($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {
+          webhookSubscriptionCreate(
+            topic: $topic
+            webhookSubscription: $webhookSubscription
+          ) {
+            webhookSubscription {
+              id
+            }
+            userErrors {
+              field
+              message
+            }
           }
         }
-      }
-    `,
-  );
+      `,
+      {
+        topic,
+        webhookSubscription: {
+          callbackUrl: targetUrl,
+          format: "JSON",
+        },
+      },
+    );
 
-  assertNoUserErrors(
-    data.webhookSubscriptionCreate.userErrors,
-    `webhookSubscriptionCreate(${topic})`,
-  );
-
-  return data.webhookSubscriptionCreate.webhookSubscription;
+    const userErrors = createData.webhookSubscriptionCreate.userErrors || [];
+    const remainingErrors = userErrors.filter(
+      (err) => !err?.message?.toLowerCase().includes("already been taken"),
+    );
+    assertNoUserErrors(remainingErrors, `webhookSubscriptionCreate(${topic})`);
+  }
 }
 
 const shopify = shopifyApp({
@@ -194,22 +291,8 @@ const shopify = shopifyApp({
         // App installation continues even if pixel fails
       }
 
-      // Register Webhooks
-      await registerWebhookSubscription(
-        admin,
-        "PRODUCTS_CREATE",
-        "/webhooks/products/create",
-      );
-      await registerWebhookSubscription(
-        admin,
-        "PRODUCTS_UPDATE",
-        "/webhooks/products/update",
-      );
-      await registerWebhookSubscription(
-        admin,
-        "PRODUCTS_DELETE",
-        "/webhooks/products/delete",
-      );
+      // Register Webhooks idempotently
+      await ensureProductWebhookSubscriptions(admin);
     },
   },
 });
