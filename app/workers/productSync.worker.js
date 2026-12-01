@@ -1,6 +1,11 @@
 import { Worker } from "bullmq";
 import { redis } from "../config/redis.js";
 import prisma from "../db.server.js";
+import { unauthenticated } from "../shopify.server.js";
+import {
+  fetchProductByGraphqlId,
+  mergeExistingMetafields,
+} from "../services/product.service.js";
 import {
   addProductToFilters,
   generateStoreFilters,
@@ -8,6 +13,9 @@ import {
   updateFiltersForProductChange,
 } from "../services/filter.service.js";
 import {
+  deleteProductInAI,
+  invalidateAiCacheForShop,
+  normalizeAIProduct,
   onboardStoreInAI,
   syncProductsInAI,
 } from "../services/ai.service.js";
@@ -166,6 +174,7 @@ const worker = new Worker(
               },
             });
           }
+          await invalidateAiCacheForShop(shop);
           console.log(
             `✅ AI product sync accepted for ${shop}:`,
             syncResult?.sync_id || syncResult?.message || syncResult,
@@ -238,31 +247,53 @@ const worker = new Worker(
 
       case "webhook-product-update":
       case "webhook-product-create": {
-        const normalized = job.data.product;
+        const fallbackProduct = job.data.product;
+        const shopifyProductId = String(fallbackProduct.shopifyProductId);
+        const graphqlId =
+          fallbackProduct.shopifyGraphqlId ||
+          `gid://shopify/Product/${shopifyProductId}`;
 
         // 1. Get the "before" state
         const existing = await prisma.product.findUnique({
           where: {
             storeId_shopifyProductId: {
               storeId: store.id,
-              shopifyProductId: normalized.shopifyProductId,
+              shopifyProductId,
             },
           },
         });
 
-        // 2. Perform the Upsert
+        // 2. Fetch authoritative GraphQL product (metafields, availableForSale, plain description)
+        let productPayload = null;
+        try {
+          const { admin } = await unauthenticated.admin(shop);
+          productPayload = await fetchProductByGraphqlId(admin, graphqlId);
+        } catch (graphqlErr) {
+          console.warn(
+            `Webhook GraphQL fetch failed for ${shop} product ${shopifyProductId}, using webhook payload:`,
+            graphqlErr?.message || graphqlErr,
+          );
+        }
+
+        if (!productPayload) {
+          productPayload = existing
+            ? mergeExistingMetafields(existing, fallbackProduct)
+            : fallbackProduct;
+        }
+
+        // 3. Perform the Upsert
         const saved = await prisma.product.upsert({
           where: {
             storeId_shopifyProductId: {
               storeId: store.id,
-              shopifyProductId: normalized.shopifyProductId,
+              shopifyProductId,
             },
           },
-          update: normalized,
-          create: { ...normalized, storeId: store.id },
+          update: productPayload,
+          create: { ...productPayload, storeId: store.id },
         });
 
-        // 3. Logic Branching
+        // 4. Filter Sync
         try {
           if (existing) {
             await updateFiltersForProductChange(existing, saved);
@@ -271,6 +302,21 @@ const worker = new Worker(
           }
         } catch (filterError) {
           console.error("DB saved, but Filter Sync failed:", filterError);
+        }
+
+        // 5. Invalidate cached AI storefront results & sync/delete product in AI engine
+        await invalidateAiCacheForShop(shop);
+
+        if (process.env.AI_BASE_URL) {
+          const aiProduct = normalizeAIProduct(saved);
+          if (aiProduct) {
+            await syncBatchWithRetry(shop, [aiProduct]);
+          } else {
+            await deleteProductInAI(shop, shopifyProductId).catch((err) => {
+              if (err?.status !== 404) throw err;
+            });
+          }
+          await invalidateAiCacheForShop(shop);
         }
 
         break;
@@ -314,26 +360,36 @@ const worker = new Worker(
       // }
 
       case "webhook-product-delete": {
+        const deletedProductId = String(job.data.productId);
         const existing = await prisma.product.findUnique({
           where: {
             storeId_shopifyProductId: {
               storeId: store.id,
-              shopifyProductId: String(job.data.productId),
+              shopifyProductId: deletedProductId,
             },
           },
         });
 
-        if (!existing) break;
-
-        await removeProductFromFilters(existing);
-        await prisma.product.delete({
-          where: {
-            storeId_shopifyProductId: {
-              storeId: store.id,
-              shopifyProductId: String(job.data.productId),
+        if (existing) {
+          await removeProductFromFilters(existing);
+          await prisma.product.delete({
+            where: {
+              storeId_shopifyProductId: {
+                storeId: store.id,
+                shopifyProductId: deletedProductId,
+              },
             },
-          },
-        });
+          });
+        }
+
+        await invalidateAiCacheForShop(shop);
+
+        if (process.env.AI_BASE_URL) {
+          await deleteProductInAI(shop, deletedProductId).catch((err) => {
+            if (err?.status !== 404) throw err;
+          });
+          await invalidateAiCacheForShop(shop);
+        }
 
         break;
       }

@@ -1,9 +1,15 @@
 export function extractShopifyId(gid) {
+  if (gid === null || gid === undefined) return null;
   try {
-    return gid?.split("/").pop();
+    return String(gid).split("/").pop();
   } catch (error) {
-    return gid;
+    return String(gid);
   }
+}
+
+function stripHtml(html) {
+  if (!html || typeof html !== "string") return "";
+  return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
 export function parseTagFilter(tag) {
@@ -306,7 +312,10 @@ export function normalizeShopifyProduct(product) {
 
     options: product.options || [],
     variants: normalizedVariants,
-    defaultVariantId: String(normalizedVariants[0]?.id) || null,
+    defaultVariantId:
+      normalizedVariants[0]?.id != null
+        ? String(normalizedVariants[0].id)
+        : null,
 
     attributes,
     metafields: normalizeMetafields(metafields),
@@ -336,7 +345,13 @@ export function normalizeWebhookProduct(product) {
     0,
   );
 
-  const availableForSale = variants.some((v) => v.available);
+  const availableForSale = variants.some((v) =>
+    typeof v.available === "boolean"
+      ? v.available
+      : v.inventory_management == null ||
+        v.inventory_policy === "continue" ||
+        Number(v.inventory_quantity || 0) > 0,
+  );
   const productType =
     typeof product.product_type === "string"
       ? product.product_type.trim() || null
@@ -370,7 +385,7 @@ export function normalizeWebhookProduct(product) {
 
     title: product.title || "",
     handle: product.handle || null,
-    description: product.body_html || null,
+    description: stripHtml(product.body_html) || null,
     bodyHtml: product.body_html || null,
     vendor: product.vendor || null,
     productType,
@@ -397,7 +412,10 @@ export function normalizeWebhookProduct(product) {
 
     options,
     variants: normalizedVariants,
-    defaultVariantId: String(normalizedVariants[0]?.id) || null,
+    defaultVariantId:
+      normalizedVariants[0]?.id != null
+        ? String(normalizedVariants[0].id)
+        : null,
 
     attributes,
     metafields: normalizeMetafields(metafields),
@@ -408,6 +426,152 @@ export function normalizeWebhookProduct(product) {
   };
 }
 
+const PRODUCT_GRAPHQL_FIELDS = `
+  id
+  title
+  handle
+  description
+  descriptionHtml
+  vendor
+  productType
+  tags
+  status
+  createdAt
+  updatedAt
+  publishedAt
+
+  featuredImage {
+    url
+    altText
+  }
+
+  images(first: 10) {
+    edges {
+      node {
+        id
+        url
+        altText
+        width
+        height
+      }
+    }
+  }
+
+  options {
+    id
+    name
+    position
+    values
+  }
+
+  variants(first: 100) {
+    edges {
+      node {
+        id
+        title
+        sku
+        barcode
+        price
+        compareAtPrice
+        availableForSale
+        inventoryQuantity
+        taxable
+        selectedOptions {
+          name
+          value
+        }
+        image {
+          url
+        }
+        createdAt
+        updatedAt
+      }
+    }
+  }
+
+  metafields(first: 30) {
+    edges {
+      node {
+        namespace
+        key
+        value
+        type
+      }
+    }
+  }
+`;
+
+export function mergeExistingMetafields(existingProduct, incomingProduct) {
+  const existingMetafields = existingProduct?.metafields;
+  if (
+    !existingMetafields ||
+    typeof existingMetafields !== "object" ||
+    Array.isArray(existingMetafields) ||
+    Object.keys(existingMetafields).length === 0
+  ) {
+    return incomingProduct;
+  }
+
+  const hasIncomingMetafields =
+    incomingProduct?.metafields &&
+    typeof incomingProduct.metafields === "object" &&
+    Object.keys(incomingProduct.metafields).length > 0;
+
+  if (hasIncomingMetafields) {
+    return incomingProduct;
+  }
+
+  const metafieldNodes = Object.entries(existingMetafields).map(
+    ([namespacedKey, value]) => {
+      const dotIndex = namespacedKey.indexOf(".");
+      if (dotIndex === -1) {
+        return { namespace: "custom", key: namespacedKey, value };
+      }
+      return {
+        namespace: namespacedKey.slice(0, dotIndex),
+        key: namespacedKey.slice(dotIndex + 1),
+        value,
+      };
+    },
+  );
+
+  const mergedAttributes = buildProductAttributes({
+    variants: incomingProduct.variants || [],
+    metafields: metafieldNodes,
+    options: incomingProduct.options || [],
+  });
+
+  return {
+    ...incomingProduct,
+    metafields: existingMetafields,
+    attributes: mergedAttributes,
+  };
+}
+
+export async function fetchProductByGraphqlId(admin, graphqlId) {
+  if (!admin || !graphqlId) return null;
+
+  const query = `
+    query GetProductById($id: ID!) {
+      product(id: $id) {
+        ${PRODUCT_GRAPHQL_FIELDS}
+      }
+    }
+  `;
+
+  const response = await admin.graphql(query, {
+    variables: { id: graphqlId },
+  });
+  const payload = await response.json();
+
+  if (payload.errors?.length) {
+    throw new Error(payload.errors.map((e) => e.message).join(", "));
+  }
+
+  const node = payload?.data?.product;
+  return node ? normalizeShopifyProduct(node) : null;
+}
+
 export async function fetchProductsBatch(admin, cursor = null) {
   const query = `
     query GetProducts($cursor: String) {
@@ -415,78 +579,7 @@ export async function fetchProductsBatch(admin, cursor = null) {
         edges {
           cursor
           node {
-            id
-            title
-            handle
-            description
-            descriptionHtml
-            vendor
-            productType
-            tags
-            status
-            createdAt
-            updatedAt
-            publishedAt
-
-            featuredImage {
-              url
-              altText
-            }
-
-            images(first: 10) {
-              edges {
-                node {
-                  id
-                  url
-                  altText
-                  width
-                  height
-                }
-              }
-            }
-
-            options {
-              id
-              name
-              position
-              values
-            }
-
-            variants(first: 100) {
-              edges {
-                node {
-                  id
-                  title
-                  sku
-                  barcode
-                  price
-                  compareAtPrice
-                  availableForSale
-                  inventoryQuantity
-                  taxable
-                  selectedOptions {
-                    name
-                    value
-                  }
-                  image {
-                    url
-                  }
-                  createdAt
-                  updatedAt
-                }
-              }
-            }
-
-            metafields(first: 30) {
-              edges {
-                node {
-                  namespace
-                  key
-                  value
-                  type
-                }
-              }
-            }
+            ${PRODUCT_GRAPHQL_FIELDS}
           }
         }
         pageInfo {

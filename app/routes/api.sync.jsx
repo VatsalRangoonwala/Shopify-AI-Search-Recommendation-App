@@ -2,7 +2,11 @@ import { authenticate } from "../shopify.server.js";
 import prisma from "../db.server.js";
 import { fetchProductsBatch } from "../services/product.service.js";
 import { productSyncQueue } from "../queues/queue.js";
-import { normalizeAIProduct, onboardStoreInAI } from "../services/ai.service.js";
+import {
+  invalidateAiCacheForShop,
+  normalizeAIProduct,
+  onboardStoreInAI,
+} from "../services/ai.service.js";
 
 const AI_SYNC_BATCH_SIZE = 500;
 const AI_SYNC_JOB_OPTIONS = {
@@ -135,6 +139,10 @@ export const action = async ({ request }) => {
           status: finalizedJob.failedProducts > 0 ? "failed" : "completed",
         },
       });
+    }
+
+    if (aiTotalBatches === 0) {
+      await invalidateAiCacheForShop(session.shop);
     }
 
     return { success: true, jobId: job.id };

@@ -13,7 +13,7 @@ export const loader = async ({ request }) => {
   const url = new URL(request.url);
   const period = url.searchParams.get("period") || "week";
 
-  if (!store) return json({});
+  if (!store) return Response.json({});
 
   const [kpiData, trends] = await Promise.all([
     getAnalytics(store.id),
