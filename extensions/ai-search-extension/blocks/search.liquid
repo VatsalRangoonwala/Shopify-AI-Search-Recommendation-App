@@ -41,6 +41,9 @@
 
     return sessionId;
   }
+  const AI_RAW_CUSTOMER_ID = {{ customer.id | json }};
+  const AI_CUSTOMER_ID = AI_RAW_CUSTOMER_ID ? String(AI_RAW_CUSTOMER_ID) : null;
+
   async function fallbackTrackEvent(type, productId) {
     try {
       const sessionId = getOrCreateSessionId();
@@ -55,6 +58,7 @@
           type,
           productId,
           sessionId,
+          ...(AI_CUSTOMER_ID ? { customerId: AI_CUSTOMER_ID } : {}),
           shop: window.Shopify?.shop || '{{ shop.domain }}',
         }),
         keepalive: true,

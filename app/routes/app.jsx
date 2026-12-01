@@ -4,12 +4,12 @@ import { AppProvider as PolarisProvider } from "@shopify/polaris"; // Import Pol
 import enTranslations from "@shopify/polaris/locales/en.json";
 import "@shopify/polaris/build/esm/styles.css";
 import { boundary } from "@shopify/shopify-app-react-router/server";
-import { authenticate } from "../shopify.server";
+import { authenticate, ensureTrackingPixelSynced } from "../shopify.server";
 import AppLayout from "../components/layout/AppLayout.jsx";
 import prisma from "../db.server.js";
 
 export const loader = async ({ request }) => {
-  const { session } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
 
   if (!session?.shop) {
     throw new Response("Unable to resolve shop from admin session", {
@@ -17,9 +17,12 @@ export const loader = async ({ request }) => {
     });
   }
 
-  const store = await prisma.store.findUnique({
-    where: { shop: session.shop },
-  });
+  const [store] = await Promise.all([
+    prisma.store.findUnique({
+      where: { shop: session.shop },
+    }),
+    ensureTrackingPixelSynced(admin, session.shop),
+  ]);
 
   return { apiKey: process.env.SHOPIFY_API_KEY || "", store };
 };

@@ -14,7 +14,7 @@ export const action = async ({ request }) => {
   try {
     const body = await request.json();
 
-    const { shop, sessionId, filters = {}, sort } = body || {};
+    const { shop, sessionId, customerId, filters = {}, sort } = body || {};
 
     if (!shop || typeof shop !== "string" || !shop.trim()) {
       return Response.json([], { status: 400 });
@@ -41,10 +41,22 @@ export const action = async ({ request }) => {
     if (!store) return [];
 
     // 🔥 Step 1: Extract behavior (ordered oldest -> newest) & resolve explicit sort
+    const normalizedCustomerId =
+      customerId != null && typeof customerId !== "object"
+        ? String(customerId)
+        : null;
     const [behavior, sortingConfig] = await Promise.all([
-      getUserBehavior(store.id, sessionId),
+      getUserBehavior(store.id, sessionId, normalizedCustomerId),
       resolveExplicitSorting(store.id, sort),
     ]);
+    console.log("[Recommend] behavior lookup", {
+      shop: normalizedShop,
+      sessionId: sessionId || null,
+      customerId: normalizedCustomerId,
+      viewed: behavior.viewed.length,
+      cart: behavior.cart.length,
+      purchased: behavior.purchased.length,
+    });
     const { weights, exclude_purchased, diversity_penalty } =
       resolveStoreRecommendationParams(store);
 

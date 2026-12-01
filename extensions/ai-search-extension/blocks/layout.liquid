@@ -701,6 +701,9 @@
     return sessionId;
   }
 
+  const AI_RAW_CUSTOMER_ID = {{ customer.id | json }};
+  const AI_CUSTOMER_ID = AI_RAW_CUSTOMER_ID ? String(AI_RAW_CUSTOMER_ID) : null;
+
   async function fallbackTrackEvent(type, productId) {
     try {
       const sessionId = getOrCreateSessionId();
@@ -714,6 +717,7 @@
           type,
           productId,
           sessionId,
+          ...(AI_CUSTOMER_ID ? { customerId: AI_CUSTOMER_ID } : {}),
           shop: window.Shopify?.shop || '{{ shop.domain }}',
         }),
         keepalive: true,
@@ -1423,7 +1427,13 @@
     const res = await fetch('/apps/api/recommendations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': 'true' },
-      body: JSON.stringify({ shop, sessionId, filters, sort }),
+      body: JSON.stringify({
+        shop,
+        sessionId,
+        ...(AI_CUSTOMER_ID ? { customerId: AI_CUSTOMER_ID } : {}),
+        filters,
+        sort,
+      }),
       signal,
     });
 
@@ -1762,17 +1772,11 @@
         }
 
         const navigateToProduct = async () => {
-          const trackingPromises = [];
+          const trackingPromises = [publishPixelEvent('ai_product_view', { productId })];
           if (isRecommended) {
             trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
           }
-          // Only log ai_product_view when not navigating; product pages trigger product_viewed via Web Pixel.
-          if (!handle) {
-            trackingPromises.push(publishPixelEvent('ai_product_view', { productId }));
-          }
-          if (trackingPromises.length > 0) {
-            await Promise.all(trackingPromises);
-          }
+          await Promise.all(trackingPromises);
 
           if (handle) {
             window.location.href = `/products/${handle}`;

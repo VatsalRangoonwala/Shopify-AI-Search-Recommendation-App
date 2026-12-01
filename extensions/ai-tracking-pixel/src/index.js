@@ -83,6 +83,18 @@ function getSearchQuery(event) {
   );
 }
 
+function getCustomerId(event) {
+  return normalizeId(
+    getFromPaths(event, [
+      "data.checkout.order.customer.id",
+      "data.customer.id",
+      "context.customer.id",
+      "customData.customerId",
+      "data.customData.customerId",
+    ]),
+  );
+}
+
 register(({ analytics, settings, browser }) => {
   async function getOrCreateSessionId() {
     let sessionId = null;
@@ -136,7 +148,7 @@ register(({ analytics, settings, browser }) => {
     }
   }
 
-  async function sendEvent({ type, productId }) {
+  async function sendEvent({ type, productId, customerId = null }) {
     if (!shop || !type || !productId || (!endpoint && !appProxyEndpoint)) {
       return;
     }
@@ -146,6 +158,7 @@ register(({ analytics, settings, browser }) => {
       type,
       productId,
       sessionId,
+      ...(customerId ? { customerId } : {}),
       shop,
     };
 
@@ -169,6 +182,7 @@ register(({ analytics, settings, browser }) => {
     await sendEvent({
       type: "view",
       productId: getProductId(event),
+      customerId: getCustomerId(event),
     });
   });
 
@@ -176,16 +190,19 @@ register(({ analytics, settings, browser }) => {
     await sendEvent({
       type: "add_to_cart",
       productId: getProductId(event),
+      customerId: getCustomerId(event),
     });
   });
   analytics.subscribe("checkout_completed", async (event) => {
     const lineItems = event.data.checkout.lineItems;
+    const customerId = getCustomerId(event);
     for (const item of lineItems) {
       if (!item?.variant?.product?.id) continue;
 
       await sendEvent({
         type: "purchase",
         productId: normalizeId(item.variant.product.id),
+        customerId,
       });
     }
   });
@@ -194,6 +211,7 @@ register(({ analytics, settings, browser }) => {
     await sendEvent({
       type: "search",
       productId: getSearchQuery(event),
+      customerId: getCustomerId(event),
     });
   });
 
@@ -205,6 +223,7 @@ register(({ analytics, settings, browser }) => {
       await sendEvent({
         type,
         productId,
+        customerId: getCustomerId(event),
       });
     });
   });

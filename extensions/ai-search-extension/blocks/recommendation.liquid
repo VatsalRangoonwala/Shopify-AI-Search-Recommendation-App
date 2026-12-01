@@ -69,6 +69,9 @@ function getOrCreateSessionId() {
   return sessionId;
 }
 
+const AI_RAW_CUSTOMER_ID = {{ customer.id | json }};
+const AI_CUSTOMER_ID = AI_RAW_CUSTOMER_ID ? String(AI_RAW_CUSTOMER_ID) : null;
+
 async function fallbackTrackEvent(type, productId) {
   try {
     await fetch('/apps/api/events', {
@@ -81,6 +84,7 @@ async function fallbackTrackEvent(type, productId) {
         type,
         productId,
         sessionId: getOrCreateSessionId(),
+        ...(AI_CUSTOMER_ID ? { customerId: AI_CUSTOMER_ID } : {}),
         shop: window.Shopify?.shop || "{{ shop.domain }}",
       }),
       keepalive: true,
@@ -115,6 +119,7 @@ async function loadRecommendations() {
     body: JSON.stringify({
       shop,
       sessionId,
+      ...(AI_CUSTOMER_ID ? { customerId: AI_CUSTOMER_ID } : {}),
     }),
   });
 

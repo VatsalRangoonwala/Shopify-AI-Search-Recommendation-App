@@ -40,11 +40,25 @@ function isMissingWebPixelError(error) {
   return error?.message?.includes("No web pixel was found for this app.");
 }
 
+const syncedPixelEndpoints = new Map();
+
+function parseWebPixelSettings(rawSettings) {
+  if (!rawSettings) return {};
+  if (typeof rawSettings === "object") return rawSettings;
+  try {
+    return JSON.parse(rawSettings);
+  } catch {
+    return {};
+  }
+}
+
 async function enableTrackingPixel(admin, shop) {
+  const normalizedAppUrl = appUrl.replace(/\/+$/, "");
+  const targetEndpoint = `${normalizedAppUrl}/api/events`;
   const webPixel = {
     settings: JSON.stringify({
       shopDomain: shop,
-      apiEndpoint: `${appUrl}/api/events`,
+      apiEndpoint: targetEndpoint,
     }),
   };
 
@@ -69,6 +83,15 @@ async function enableTrackingPixel(admin, shop) {
   }
 
   if (data.webPixel?.id) {
+    const currentSettings = parseWebPixelSettings(data.webPixel.settings);
+    if (
+      currentSettings.shopDomain === shop &&
+      currentSettings.apiEndpoint === targetEndpoint
+    ) {
+      syncedPixelEndpoints.set(shop, normalizedAppUrl);
+      return data.webPixel;
+    }
+
     const updateData = await runAdminGraphql(
       admin,
       `#graphql
@@ -88,6 +111,7 @@ async function enableTrackingPixel(admin, shop) {
     );
 
     assertNoUserErrors(updateData.webPixelUpdate.userErrors, "webPixelUpdate");
+    syncedPixelEndpoints.set(shop, normalizedAppUrl);
 
     return updateData.webPixelUpdate.webPixel;
   }
@@ -113,8 +137,24 @@ async function enableTrackingPixel(admin, shop) {
   );
 
   assertNoUserErrors(createData.webPixelCreate.userErrors, "webPixelCreate");
+  syncedPixelEndpoints.set(shop, normalizedAppUrl);
 
   return createData.webPixelCreate.webPixel;
+}
+
+export async function ensureTrackingPixelSynced(admin, shop) {
+  if (!admin || !shop || !appUrl) return null;
+  const normalizedAppUrl = appUrl.replace(/\/+$/, "");
+  if (syncedPixelEndpoints.get(shop) === normalizedAppUrl) {
+    return null;
+  }
+
+  try {
+    return await enableTrackingPixel(admin, shop);
+  } catch (error) {
+    console.error(`⚠️ Failed to sync tracking pixel for ${shop}:`, error.message);
+    return null;
+  }
 }
 
 const PRODUCT_WEBHOOK_TOPICS = [

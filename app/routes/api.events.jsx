@@ -40,9 +40,15 @@ export const action = async ({ request }) => {
     const rawBody = await request.text();
     const body = rawBody ? JSON.parse(rawBody) : {};
 
-    const { type, productId, sessionId, shop } = body;
+    const { type, productId, sessionId, customerId, shop } = body;
 
     if (!type || !productId || !shop) {
+      console.warn("[Events] <- 400 missing fields", {
+        type: type ?? null,
+        productId: productId ?? null,
+        shop: shop ?? null,
+        hasSessionId: Boolean(sessionId),
+      });
       return jsonResponse(
         { success: false, error: "Missing required tracking fields" },
         { status: 400 },
@@ -55,18 +61,57 @@ export const action = async ({ request }) => {
     });
 
     if (!store) {
+      console.warn("[Events] <- 404 store not found", { shop, type });
       return jsonResponse(
         { success: false, error: "Store not found" },
         { status: 404 },
       );
     }
 
+    const normalizedSessionId =
+      typeof sessionId === "string" && sessionId.trim()
+        ? sessionId.trim()
+        : null;
+    const normalizedCustomerId =
+      customerId != null && String(customerId).trim()
+        ? String(customerId).trim()
+        : null;
+    const normalizedProductId = String(productId);
+
+    if (type === "view" || type === "add_to_cart") {
+      const identityConditions = [];
+      if (normalizedSessionId) {
+        identityConditions.push({ sessionId: normalizedSessionId });
+      }
+      if (normalizedCustomerId) {
+        identityConditions.push({ customerId: normalizedCustomerId });
+      }
+
+      if (identityConditions.length > 0) {
+        const recentDuplicate = await prisma.event.findFirst({
+          where: {
+            storeId: store.id,
+            type,
+            productId: normalizedProductId,
+            OR: identityConditions,
+            timestamp: { gte: new Date(Date.now() - 10_000) },
+          },
+          select: { id: true },
+        });
+
+        if (recentDuplicate) {
+          return jsonResponse({ success: true, deduplicated: true });
+        }
+      }
+    }
+
     await prisma.event.create({
       data: {
         storeId: store.id,
-        sessionId: sessionId || null,
+        sessionId: normalizedSessionId,
+        customerId: normalizedCustomerId,
         type,
-        productId: String(productId),
+        productId: normalizedProductId,
       },
     });
 
