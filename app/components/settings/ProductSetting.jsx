@@ -25,10 +25,11 @@ const ProductSetting = () => {
   const intervalRef = useRef(null);
 
   const total = Number(job?.totalProducts || 0);
+  const aiTotal = Number(job?.aiTotalProducts || 0) || total;
   const synced = Number(job?.processed || 0);
   const aiSynced = Number(job?.aiSyncedProducts || 0);
   const progress = computePercent(synced, total);
-  const aiProgress = computePercent(aiSynced, total);
+  const aiProgress = computePercent(aiSynced, aiTotal);
 
   const isDbComplete =
     !error && job?.status === "completed" && (total === 0 || synced >= total);
@@ -168,7 +169,7 @@ const ProductSetting = () => {
 
             <Text variant="bodySm" tone="subdued">
               AI indexed: {aiSynced.toLocaleString()} /{" "}
-              {total.toLocaleString()} products
+              {aiTotal.toLocaleString()} products
               {Number(job.aiTotalAiBatches || 0) > 0
                 ? ` (${Number(job.aiCompletedBatches || 0)}/${Number(job.aiTotalAiBatches || 0)} batches)`
                 : ""}

@@ -89,10 +89,13 @@ const AiIndexingStatus = ({ initialStatus }) => {
         aiStatus: "queued",
         totalProducts: 0,
         processed: 0,
+        failedProducts: 0,
+        aiTotalProducts: 0,
         aiSyncedProducts: 0,
         aiTotalAiBatches: 0,
         aiCompletedBatches: 0,
         aiFailedBatches: 0,
+        aiDispatchFailedBatches: 0,
         aiSkippedDeleted: 0,
         aiSyncIds: [],
         aiError: null,
@@ -108,6 +111,8 @@ const AiIndexingStatus = ({ initialStatus }) => {
 
   const badge = getAiStatusMeta(syncStatus);
   const totalProducts = Number(syncStatus?.totalProducts ?? 0);
+  const aiTotalProducts =
+    Number(syncStatus?.aiTotalProducts || 0) || totalProducts;
   const dbProcessed = Number(syncStatus?.processed ?? 0);
   const aiSynced = Number(syncStatus?.aiSyncedProducts ?? 0);
   const aiTotalBatches = Number(syncStatus?.aiTotalAiBatches ?? 0);
@@ -118,7 +123,7 @@ const AiIndexingStatus = ({ initialStatus }) => {
     ? syncStatus.aiSyncIds
     : [];
 
-  const aiProgress = computePercent(aiSynced, totalProducts);
+  const aiProgress = computePercent(aiSynced, aiTotalProducts);
   const dbProgress = computePercent(dbProcessed, totalProducts);
   const showAiErrorBanner =
     syncStatus?.aiStatus === "failed" ||
@@ -188,7 +193,8 @@ const AiIndexingStatus = ({ initialStatus }) => {
               <Text variant="bodyMd" as="p">
                 AI Search &amp; Vector Index synced:{" "}
                 <strong>
-                  {aiSynced.toLocaleString()} / {totalProducts.toLocaleString()}
+                  {aiSynced.toLocaleString()} /{" "}
+                  {aiTotalProducts.toLocaleString()}
                 </strong>
               </Text>
             </InlineStack>

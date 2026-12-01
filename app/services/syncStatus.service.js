@@ -52,7 +52,23 @@ export async function resolveSyncJobStatus(shop, job) {
   }
 
   const syncIds = Array.isArray(job.aiSyncIds) ? job.aiSyncIds : [];
+  const dispatchFailedBatches = Number(job.aiDispatchFailedBatches || 0);
   if (syncIds.length === 0) {
+    if (
+      job.aiDispatchDone &&
+      (job.aiTotalBatches || 0) > 0 &&
+      dispatchFailedBatches >= job.aiTotalBatches
+    ) {
+      return prisma.syncJob.update({
+        where: { id: job.id },
+        data: {
+          aiStatus: "failed",
+          aiError:
+            job.aiError || "All AI indexing batches failed to dispatch.",
+        },
+      });
+    }
+
     const isLegacyUntrackedJob =
       !job.aiDispatchDone &&
       (job.aiTotalBatches || 0) === 0 &&
@@ -147,7 +163,8 @@ export async function resolveSyncJobStatus(shop, job) {
   }
 
   const allDispatched =
-    Boolean(job.aiDispatchDone) && syncIds.length >= (job.aiTotalBatches || 0);
+    Boolean(job.aiDispatchDone) &&
+    syncIds.length + dispatchFailedBatches >= (job.aiTotalBatches || 0);
 
   if (!allDispatched || hasActiveChunk || hasUnresolvedFetch) {
     return {
@@ -162,7 +179,16 @@ export async function resolveSyncJobStatus(shop, job) {
     };
   }
 
-  const hasFailures = failedBatches > 0 || hasFailedChunk || hasPartialChunk;
+  const hasFailures =
+    failedBatches > 0 ||
+    dispatchFailedBatches > 0 ||
+    hasFailedChunk ||
+    hasPartialChunk;
+  const resolvedError =
+    firstError ||
+    (dispatchFailedBatches > 0
+      ? `${dispatchFailedBatches} AI indexing batch(es) failed to dispatch.`
+      : null);
   const finalAiStatus = hasFailures
     ? syncedProducts === 0
       ? "failed"
@@ -173,7 +199,7 @@ export async function resolveSyncJobStatus(shop, job) {
     where: { id: job.id },
     data: {
       aiStatus: finalAiStatus,
-      aiError: firstError,
+      aiError: resolvedError,
       aiSyncedProducts: syncedProducts,
       aiTotalAiBatches: totalAiBatches,
       aiCompletedBatches: completedBatches,

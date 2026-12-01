@@ -114,13 +114,17 @@ const worker = new Worker(
           });
 
           if (
-            updated.processed >= updated.totalProducts &&
+            updated.processed + updated.failedProducts >= updated.totalProducts &&
             updated.totalProducts > 0 &&
-            updated.aiDispatchDone
+            updated.aiDispatchDone &&
+            updated.status !== "failed" &&
+            updated.status !== "completed"
           ) {
             await prisma.syncJob.update({
               where: { id: syncJobId },
-              data: { status: "completed" },
+              data: {
+                status: updated.failedProducts > 0 ? "failed" : "completed",
+              },
             });
           }
         }
@@ -150,7 +154,10 @@ const worker = new Worker(
 
         try {
           const syncResult = await syncBatchWithRetry(shop, validProducts);
-          if (syncJobId && syncResult?.sync_id) {
+          if (syncJobId) {
+            if (!syncResult?.sync_id) {
+              throw new Error("AI sync response did not include a sync_id");
+            }
             await prisma.syncJob.update({
               where: { id: syncJobId },
               data: {
@@ -173,9 +180,21 @@ const worker = new Worker(
               .update({
                 where: { id: syncJobId },
                 data: {
-                  aiStatus: "failed",
+                  aiDispatchFailedBatches: { increment: 1 },
                   aiError: err?.message || "AI product sync encountered an error",
                 },
+              })
+              .then(async (updated) => {
+                if (
+                  updated.aiDispatchDone &&
+                  (updated.aiSyncIds?.length || 0) === 0 &&
+                  updated.aiDispatchFailedBatches >= (updated.aiTotalBatches || 0)
+                ) {
+                  await prisma.syncJob.update({
+                    where: { id: syncJobId },
+                    data: { aiStatus: "failed" },
+                  });
+                }
               })
               .catch(() => {});
           }
@@ -330,6 +349,26 @@ worker.on("completed", (job) => {
   console.log(`✅ Job done: ${job.name}, Job ID: ${job.id}`);
 });
 
-worker.on("failed", (job, err) => {
-  console.error(`❌ Failed: ${job.name}`, err);
+worker.on("failed", async (job, err) => {
+  console.error(`❌ Failed: ${job?.name}`, err);
+
+  const maxAttempts = job?.opts?.attempts ?? 1;
+  if (
+    job?.name === "product-sync" &&
+    job.data?.syncJobId &&
+    job.attemptsMade >= maxAttempts
+  ) {
+    await prisma.syncJob
+      .update({
+        where: { id: job.data.syncJobId },
+        data: {
+          failedProducts: { increment: 1 },
+          status: "failed",
+          error: err?.message || "Product sync job failed",
+        },
+      })
+      .catch((updateErr) => {
+        console.error("Failed to update SyncJob failure state:", updateErr);
+      });
+  }
 });

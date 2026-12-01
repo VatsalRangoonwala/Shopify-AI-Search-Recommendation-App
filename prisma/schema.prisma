@@ -180,11 +180,14 @@ model SyncJob {
   storeId            String
   status             String // pending | running | completed | failed
   error              String?
-  totalProducts      Int      @default(0)
-  processed          Int      @default(0)
+  totalProducts           Int      @default(0)
+  processed               Int      @default(0)
+  failedProducts          Int      @default(0)
 
-  aiTotalBatches     Int      @default(0)
-  aiSyncIds          String[] @default([])
+  aiTotalProducts         Int      @default(0)
+  aiTotalBatches          Int      @default(0)
+  aiDispatchFailedBatches Int      @default(0)
+  aiSyncIds               String[] @default([])
   aiDispatchDone     Boolean  @default(false)
   aiStatus           String? // queued | processing | completed | partial_failure | failed | skipped
   aiError            String?
