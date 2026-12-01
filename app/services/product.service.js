@@ -291,7 +291,7 @@ export function normalizeShopifyProduct(product) {
     vendor: product.vendor || null,
     productType,
     tags: product.tags || [],
-    status: product.status || null,
+    status: product.status ? String(product.status).trim().toUpperCase() : null,
 
     minPrice: prices.length ? Math.min(...prices) : 0,
     maxPrice: prices.length ? Math.max(...prices) : 0,
@@ -382,7 +382,7 @@ export function normalizeWebhookProduct(product) {
             .map((t) => t.trim())
             .filter(Boolean)
         : [],
-    status: product.status || null,
+    status: product.status ? String(product.status).trim().toUpperCase() : null,
 
     minPrice: prices.length ? Math.min(...prices) : 0,
     maxPrice: prices.length ? Math.max(...prices) : 0,

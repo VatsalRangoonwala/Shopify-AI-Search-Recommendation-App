@@ -1,6 +1,9 @@
 import prisma from "../db.server.js";
 import { buildFilterQuery } from "../services/filter.service.js";
-import { PRODUCT_CARD_SELECT } from "../services/recommendation.service.js";
+import {
+  ACTIVE_PRODUCT_STATUS_FILTER,
+  PRODUCT_CARD_SELECT,
+} from "../services/recommendation.service.js";
 
 const DEFAULT_PER_PAGE = 24;
 const MAX_PER_PAGE = 48;
@@ -25,10 +28,23 @@ export const action = async ({ request }) => {
       excludeIds = [],
       filters = {},
       sort,
-    } = body;
+    } = body || {};
+
+    if (!shop || typeof shop !== "string" || !shop.trim()) {
+      return Response.json(
+        {
+          products: [],
+          page: 1,
+          perPage: clampPageSize(perPage),
+          hasNextPage: false,
+          hasPreviousPage: false,
+        },
+        { status: 400 },
+      );
+    }
 
     const store = await prisma.store.findUnique({
-      where: { shop },
+      where: { shop: shop.trim() },
       select: { id: true },
     });
 
@@ -41,9 +57,15 @@ export const action = async ({ request }) => {
         hasPreviousPage: Number(page) > 1,
       };
 
-    const filtersKey = Object.keys(filters);
+    const safeFilters =
+      filters && typeof filters === "object" && !Array.isArray(filters)
+        ? filters
+        : {};
+    const filtersKey = Object.keys(safeFilters);
     const hasFilters = filtersKey.length > 0;
-    const hasSort = sort.trim().length == 0 ? "position" : sort.trim();
+    const normalizedSort =
+      typeof sort === "string" ? sort.trim().toLowerCase() : "";
+    const hasSort = normalizedSort.length === 0 ? "position" : normalizedSort;
 
     let filterQuery = {};
     let sortingQuery = { createdAt: "desc" };
@@ -55,7 +77,7 @@ export const action = async ({ request }) => {
               where: {
                 storeId: store.id,
                 status: "selected",
-                key: { in: filtersKey ?? [] },
+                key: { in: filtersKey },
               },
               select: {
                 key: true,
@@ -69,7 +91,7 @@ export const action = async ({ request }) => {
               where: {
                 storeId: store.id,
                 isActive: true,
-                name: sort.trim().toLowerCase(),
+                name: normalizedSort,
               },
               select: {
                 field: true,
@@ -94,13 +116,20 @@ export const action = async ({ request }) => {
       }
 
       if (hasFilters) {
-        filterQuery = buildFilterQuery(filterConfig, filters);
+        filterQuery = buildFilterQuery(filterConfig, safeFilters);
       }
     }
 
-    const where = { storeId: store.id, ...filterQuery };
-    if (Array.isArray(excludeIds) && excludeIds.length) {
-      where.shopifyProductId = { notIn: excludeIds };
+    const safeExcludeIds = Array.isArray(excludeIds)
+      ? excludeIds.map((id) => String(id)).filter(Boolean)
+      : [];
+    const where = {
+      storeId: store.id,
+      status: ACTIVE_PRODUCT_STATUS_FILTER,
+      ...filterQuery,
+    };
+    if (safeExcludeIds.length) {
+      where.shopifyProductId = { notIn: safeExcludeIds };
     }
 
     const pageNumber = Math.max(1, Number(page) || 1);

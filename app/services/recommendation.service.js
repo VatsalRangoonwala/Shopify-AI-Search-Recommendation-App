@@ -1,5 +1,7 @@
 import prisma from "../db.server.js";
 
+export const ACTIVE_PRODUCT_STATUS_FILTER = { in: ["ACTIVE", "active"] };
+
 export const PRODUCT_CARD_SELECT = {
   id: true,
   shopifyProductId: true,
@@ -93,6 +95,7 @@ export async function hydrateProducts(storeId, aiResults) {
     where: {
       shopifyProductId: { in: ids },
       storeId,
+      status: ACTIVE_PRODUCT_STATUS_FILTER,
     },
     select: PRODUCT_CARD_SELECT,
   });

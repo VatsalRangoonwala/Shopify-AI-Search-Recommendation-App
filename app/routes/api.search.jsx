@@ -1,6 +1,7 @@
 import prisma from "../db.server.js";
 import { aiSearch, normalizeAiFilters } from "../services/ai.service.js";
 import {
+  ACTIVE_PRODUCT_STATUS_FILTER,
   hydrateProducts,
   PRODUCT_CARD_SELECT,
   resolveExplicitSorting,
@@ -66,6 +67,7 @@ export const action = async ({ request }) => {
         return await prisma.product.findMany({
           where: {
             storeId: store.id,
+            status: ACTIVE_PRODUCT_STATUS_FILTER,
           },
           orderBy: sortingConfig
             ? { [sortingConfig.field]: sortingConfig.order }
