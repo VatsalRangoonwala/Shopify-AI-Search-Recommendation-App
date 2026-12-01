@@ -1,5 +1,13 @@
 import { register } from "@shopify/web-pixels-extension";
 
+const CUSTOM_EVENT_TYPES = {
+  ai_add_to_cart: "add_to_cart",
+  ai_product_view: "view",
+  ai_recommendation_click: "recommendation_click",
+  ai_recommendation_view: "recommendation_view",
+  ai_search: "search",
+};
+
 function getFromPaths(source, paths) {
   for (const path of paths) {
     const segments = path.split(".");
@@ -186,6 +194,18 @@ register(({ analytics, settings, browser }) => {
     await sendEvent({
       type: "search",
       productId: getSearchQuery(event),
+    });
+  });
+
+  Object.entries(CUSTOM_EVENT_TYPES).forEach(([eventName, type]) => {
+    analytics.subscribe(eventName, async (event) => {
+      const productId =
+        type === "search" ? getSearchQuery(event) : getProductId(event);
+
+      await sendEvent({
+        type,
+        productId,
+      });
     });
   });
 });

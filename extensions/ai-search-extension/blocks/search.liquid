@@ -128,16 +128,30 @@
     const products = Array.isArray(payload) ? payload : [];
     grid.innerHTML = '';
 
+    const currencySymbol = {{ cart.currency.symbol | default: '$' | json }};
+    const escapeHtml = (value) =>
+      String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const formatPrice = (amount) => {
+      const num = Number(amount);
+      return `${escapeHtml(currencySymbol)} ${Number.isFinite(num) ? num : 0}`;
+    };
+
     products.forEach((p) => {
       const card = document.createElement('div');
       card.className = 'ai-product-card';
 
       const trackedProductId = p.shopifyProductId || p.id;
+      const safeTrackedId = escapeHtml(trackedProductId);
       card.innerHTML = `
-      <h4>${p.title}</h4>
-      <p>₹ ${p.maxPrice}</p>
-      <button data-id="${trackedProductId}">Add to Cart</button>
-      <button class="rec-btn" data-id="${trackedProductId}">View Product</button>
+      <h4>${escapeHtml(p.title || '')}</h4>
+      <p>${formatPrice(p.maxPrice)}</p>
+      <button data-id="${safeTrackedId}">Add to Cart</button>
+      <button class="rec-btn" data-id="${safeTrackedId}">View Product</button>
     `;
 
       card.addEventListener('click', () => {

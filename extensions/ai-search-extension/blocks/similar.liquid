@@ -69,7 +69,7 @@
   .ecom-card {
     display: flex;
     flex-direction: column;
-    group: relative;
+    position: relative;
     background: #fff;
     transition: var(--transition);
     height: 100%;
@@ -89,6 +89,15 @@
     height: 100%;
     object-fit: cover;
     transition: transform 0.5s ease;
+  }
+  .ecom-card-image-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-light);
+    font-size: 0.85rem;
   }
   .ecom-badge {
     position: absolute;
@@ -128,12 +137,18 @@
 
 <script>
   // --- Shared Utilities & Tracking ---
+  function getCookie(name) {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+
   function getOrCreateSessionId() {
-    let sessionId = localStorage.getItem('ai_session_id');
+    let sessionId = getCookie('ai_session_id') || localStorage.getItem('ai_session_id');
     if (!sessionId) {
       sessionId = crypto.randomUUID();
-      localStorage.setItem('ai_session_id', sessionId);
     }
+    localStorage.setItem('ai_session_id', sessionId);
+    document.cookie = `ai_session_id=${encodeURIComponent(sessionId)}; path=/; max-age=2592000; SameSite=Lax`;
     return sessionId;
   }
 
@@ -142,8 +157,17 @@
       const sessionId = getOrCreateSessionId();
       await fetch('/apps/api/events', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, productId, sessionId, shop: Shopify.shop }),
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': 'true',
+        },
+        body: JSON.stringify({
+          type,
+          productId,
+          sessionId,
+          shop: window.Shopify?.shop || '{{ shop.domain }}',
+        }),
+        keepalive: true,
       });
     } catch (err) {
       console.error('Tracking failed', err);
@@ -151,55 +175,65 @@
   }
 
   async function publishPixelEvent(eventName, payload = {}) {
-    const enrichedPayload = {
-      ...payload,
-      sessionId: getOrCreateSessionId(),
-      shop: Shopify.shop,
-    };
-
-    if (window.Shopify?.analytics?.publish) {
-      try {
-        await window.Shopify.analytics.publish(eventName, enrichedPayload);
-        return;
-      } catch (err) {
-        console.error('Pixel publish failed', err);
-      }
-    }
-
-    const fallbackTypeMap = {
+    const eventTypeMap = {
       ai_add_to_cart: 'add_to_cart',
+      ai_product_view: 'view',
       ai_recommendation_click: 'recommendation_click',
+      ai_recommendation_view: 'recommendation_view',
     };
 
-    const fallbackType = fallbackTypeMap[eventName];
-
-    if (fallbackType && enrichedPayload.productId) {
-      await fallbackTrackEvent(fallbackType, enrichedPayload.productId);
+    const type = eventTypeMap[eventName];
+    if (type && payload.productId) {
+      await fallbackTrackEvent(type, payload.productId);
     }
+  }
+
+  const CURRENCY_SYMBOL = {{ cart.currency.symbol | default: '$' | json }};
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatPrice(amount) {
+    const num = Number(amount);
+    if (!Number.isFinite(num)) return `${escapeHtml(CURRENCY_SYMBOL)} 0`;
+    return `${escapeHtml(CURRENCY_SYMBOL)} ${num}`;
   }
 
   // --- HTML Generator for Product Cards ---
   function createProductCardHTML(p) {
-    const comparePriceHtml = p.compareAtMaxPrice ? `<span class="ecom-price-compare">${p.compareAtMaxPrice}</span>` : '';
-    const badgeHtml = p.badge ? `<span class="ecom-badge">${p.badge}</span>` : '';
+    const safeTitle = escapeHtml(p.title || '');
+    const safeVendor = escapeHtml(p.vendor || '');
+    const safeId = escapeHtml(p.shopifyProductId || p.id || '');
+    const hasVariant = Boolean(p.defaultVariantId && p.defaultVariantId !== 'undefined');
+    const comparePriceHtml = p.compareAtMaxPrice ? `<span class="ecom-price-compare">${formatPrice(p.compareAtMaxPrice)}</span>` : '';
+    const badgeHtml = p.badge ? `<span class="ecom-badge">${escapeHtml(p.badge)}</span>` : '';
+    const imageHtml = p.featuredImage
+      ? `<img src="${escapeHtml(p.featuredImage)}" alt="${safeTitle}" loading="lazy">`
+      : `<div class="ecom-card-image-placeholder" aria-hidden="true">No Image</div>`;
 
     return `
       <div class="ecom-card-image-wrapper">
         ${badgeHtml}
         <div class="ecom-card-image">
-          <img src="${p.featuredImage}" alt="${p.title}" loading="lazy">
+          ${imageHtml}
         </div>
       </div>
       <div class="ecom-card-info">
-        <div class="ecom-card-vendor">${p.vendor}</div>
-        <h3 class="ecom-card-title">${p.title}</h3>
+        <div class="ecom-card-vendor">${safeVendor}</div>
+        <h3 class="ecom-card-title">${safeTitle}</h3>
         <div class="ecom-card-price">
-          <span class="ecom-price-regular">$ ${p.maxPrice}</span>
+          <span class="ecom-price-regular">${formatPrice(p.maxPrice)}</span>
           ${comparePriceHtml}
         </div>
         <div class="ecom-card-actions">
-          <button class="btn-primary add-btn" data-id="${p.id}">Add to Cart</button>
-          <button class="btn-secondary rec-btn" data-id="${p.id}">View</button>
+          <button class="btn-primary add-btn" data-id="${safeId}" ${hasVariant ? '' : 'disabled'}>${hasVariant ? 'Add to Cart' : 'Unavailable'}</button>
+          <button class="btn-secondary rec-btn" data-id="${safeId}">View</button>
         </div>
       </div>
     `;
@@ -243,18 +277,36 @@
         card.className = 'ecom-card';
         card.innerHTML = createProductCardHTML(p);
 
-        // Event Listeners for Tracking
-        card.addEventListener('click', () => {
-          publishPixelEvent('ai_recommendation_click', { productId: p.shopifyProductId });
-          publishPixelEvent('view', { productId: p.shopifyProductId });
-           if (p.handle) {
+        const trackedId = p.shopifyProductId || p.id;
+        if (trackedId) {
+          publishPixelEvent('ai_recommendation_view', { productId: trackedId });
+        }
+
+        const navigateToSimilarProduct = async () => {
+          const trackingPromises = [];
+          if (trackedId) {
+            trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId: trackedId }));
+            if (!p.handle) {
+              trackingPromises.push(publishPixelEvent('ai_product_view', { productId: trackedId }));
+            }
+          }
+          if (trackingPromises.length > 0) {
+            await Promise.all(trackingPromises);
+          }
+
+          if (p.handle) {
             window.location.href = `/products/${p.handle}`;
           } else {
             console.log('Product handle is missing from the API response.');
           }
-        });
+        };
+
+        // Event Listeners for Tracking
+        card.addEventListener('click', navigateToSimilarProduct);
+
         card.querySelector('.add-btn').addEventListener('click', async (e) => {
           e.stopPropagation();
+          if (!p.defaultVariantId || p.defaultVariantId === 'undefined') return;
           const button = e.target;
           const originalText = button.textContent;
 
@@ -263,11 +315,7 @@
           button.disabled = true;
 
           try {
-            // 2. Fire recommendation attribution before the add-to-cart flow.
-            publishPixelEvent('ai_recommendation_click', { productId: p.shopifyProductId });
-            publishPixelEvent('add_to_cart', { productId: p.shopifyProductId });
-
-            // 3. Call Shopify's AJAX Cart API
+            // 2. Call Shopify's AJAX Cart API
             const response = await fetch('/cart/add.js', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -284,6 +332,14 @@
             if (!response.ok) {
               const errorData = await response.json();
               throw new Error(errorData.description || 'Error adding to cart');
+            }
+
+            // 3. Fire recommendation attribution and add-to-cart tracking
+            if (trackedId) {
+              await Promise.all([
+                publishPixelEvent('ai_recommendation_click', { productId: trackedId }),
+                publishPixelEvent('ai_add_to_cart', { productId: trackedId }),
+              ]);
             }
 
             // 4. Show success state
@@ -308,15 +364,9 @@
             }, 2000);
           }
         });
-        card.querySelector('.rec-btn').addEventListener('click', (e) => { 
-          e.stopPropagation(); 
-          publishPixelEvent('ai_recommendation_click', { productId: p.shopifyProductId });
-          publishPixelEvent('view', { productId: p.shopifyProductId });
-           if (p.handle) {
-            window.location.href = `/products/${p.handle}`;
-          } else {
-            console.log('Product handle is missing from the API response.');
-          }
+        card.querySelector('.rec-btn').addEventListener('click', async (e) => {
+          e.stopPropagation();
+          await navigateToSimilarProduct();
         });
 
         grid.appendChild(card);

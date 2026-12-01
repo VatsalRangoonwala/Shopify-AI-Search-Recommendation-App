@@ -21,7 +21,6 @@
           stroke-width="2"
           stroke-linecap="round"
           stroke-linejoin="round"
-          .
         >
           <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
@@ -326,7 +325,7 @@
     outline: none;
     box-shadow: none;
     width: 100%;
-    height: 100%
+    height: 100%;
     min-width: 0;
     {% comment %} font-size: 0.95rem; {% endcomment %}
   }
@@ -500,7 +499,7 @@
   .ecom-card {
     display: flex;
     flex-direction: column;
-    group: relative;
+    position: relative;
     background: #fff;
     transition: var(--transition);
   }
@@ -520,6 +519,15 @@
     height: 100%;
     object-fit: cover;
     transition: transform 0.5s ease;
+  }
+  .ecom-card-image-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-light);
+    font-size: 0.85rem;
   }
   .ecom-badge {
     position: absolute;
@@ -732,29 +740,53 @@
     }
   }
 
+  const CURRENCY_SYMBOL = {{ cart.currency.symbol | default: '$' | json }};
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatPrice(amount) {
+    const num = Number(amount);
+    if (!Number.isFinite(num)) return `${escapeHtml(CURRENCY_SYMBOL)} 0`;
+    return `${escapeHtml(CURRENCY_SYMBOL)} ${num}`;
+  }
+
   // --- HTML Generator for Product Cards ---
   function createProductCardHTML(p) {
+    const safeTitle = escapeHtml(p.title || '');
+    const safeVendor = escapeHtml(p.vendor || '');
+    const safeId = escapeHtml(p.shopifyProductId || p.id || '');
+    const hasVariant = Boolean(p.defaultVariantId && p.defaultVariantId !== 'undefined');
     const comparePriceHtml = p.compareAtMaxPrice
-      ? `<span class="ecom-price-compare">${p.compareAtMaxPrice}</span>`
+      ? `<span class="ecom-price-compare">${formatPrice(p.compareAtMaxPrice)}</span>`
       : '';
-    const badgeHtml = p.badge ? `<span class="ecom-badge">${p.badge}</span>` : '';
+    const badgeHtml = p.badge ? `<span class="ecom-badge">${escapeHtml(p.badge)}</span>` : '';
+    const imageHtml = p.featuredImage
+      ? `<img src="${escapeHtml(p.featuredImage)}" alt="${safeTitle}" loading="lazy">`
+      : `<div class="ecom-card-image-placeholder" aria-hidden="true">No Image</div>`;
     return `
       <div class="ecom-card-image-wrapper">
         ${badgeHtml}
         <div class="ecom-card-image">
-          <img src="${p.featuredImage}" alt="${p.title}" loading="lazy">
+          ${imageHtml}
         </div>
       </div>
       <div class="ecom-card-info">
-        <div class="ecom-card-vendor">${p.vendor}</div>
-        <h3 class="ecom-card-title">${p.title}</h3>
+        <div class="ecom-card-vendor">${safeVendor}</div>
+        <h3 class="ecom-card-title">${safeTitle}</h3>
         <div class="ecom-card-price">
-          <span class="ecom-price-regular">$ ${p.maxPrice}</span>
+          <span class="ecom-price-regular">${formatPrice(p.maxPrice)}</span>
           ${comparePriceHtml}
         </div>
         <div class="ecom-card-actions">
-          <button class="btn-primary add-btn" data-id="${p.id}">Add to Cart</button>
-          <button class="btn-secondary rec-btn" data-id="${p.id}">Details</button>
+          <button class="btn-primary add-btn" data-id="${safeId}" ${hasVariant ? '' : 'disabled'}>${hasVariant ? 'Add to Cart' : 'Unavailable'}</button>
+          <button class="btn-secondary rec-btn" data-id="${safeId}">Details</button>
         </div>
       </div>
     `;
@@ -1090,11 +1122,14 @@
 
   // --- Dynamic UI Rendering ---
   function renderCheckboxGroup(filter) {
-    let html = `<div class="ecom-filter-group ecom-checkbox-group"><strong>${filter.label}</strong><div class="ecom-filter-items">`;
-    filter.values.forEach((val) => {
+    const safeKey = escapeHtml(filter.key);
+    const safeLabel = escapeHtml(filter.label);
+    let html = `<div class="ecom-filter-group ecom-checkbox-group"><strong>${safeLabel}</strong><div class="ecom-filter-items">`;
+    (filter.values || []).forEach((val) => {
+      const safeVal = escapeHtml(val);
       html += `<label class="ecom-checkbox-label">
-                 <input type="checkbox" data-filter-type="checkbox" data-filter="${filter.key}" value="${val}" /> 
-                 ${val}
+                 <input type="checkbox" data-filter-type="checkbox" data-filter="${safeKey}" value="${safeVal}" /> 
+                 ${safeVal}
                </label>`;
     });
     html += `</div></div>`;
@@ -1102,21 +1137,26 @@
   }
 
   function renderSwatchGroup(filter) {
-    let html = `<div class="ecom-filter-group ecom-swatch-group"><strong>${filter.label}</strong><div class="ecom-swatch-container ecom-filter-items">`;
-    filter.values.forEach((val) => {
+    const safeKey = escapeHtml(filter.key);
+    const safeLabel = escapeHtml(filter.label);
+    let html = `<div class="ecom-filter-group ecom-swatch-group"><strong>${safeLabel}</strong><div class="ecom-swatch-container ecom-filter-items">`;
+    (filter.values || []).forEach((val, index) => {
+      const rawVal = String(val ?? '');
+      const safeVal = escapeHtml(rawVal);
+      const safeId = `swatch-${String(filter.key || '').replace(/[^a-zA-Z0-9_-]/g, '_')}-${index}`;
       // If value is a hex code or simple color name, apply it to background. Otherwise apply text class.
       const isColor =
-        /^#([0-9A-F]{3}){1,2}$/i.test(val) ||
-        ['red', 'blue', 'green', 'black', 'white', 'yellow', 'orange', 'purple', 'pink'].includes(val.toLowerCase());
+        /^#([0-9A-F]{3}){1,2}$/i.test(rawVal) ||
+        ['red', 'blue', 'green', 'black', 'white', 'yellow', 'orange', 'purple', 'pink'].includes(rawVal.toLowerCase());
       if (isColor) {
         html += `<div class="ecom-swatch-wrapper">
-                   <input type="checkbox" class="ecom-swatch-input" data-filter-type="swatch" data-filter="${filter.key}" value="${val}" id="swatch-${filter.key}-${val}">
-                   <label class="ecom-swatch-label" for="swatch-${filter.key}-${val}" style="background-color: ${val};" title="${val}"></label>
+                   <input type="checkbox" class="ecom-swatch-input" data-filter-type="swatch" data-filter="${safeKey}" value="${safeVal}" id="${safeId}">
+                   <label class="ecom-swatch-label" for="${safeId}" style="background-color: ${safeVal};" title="${safeVal}"></label>
                  </div>`;
       } else {
         html += `<div class="ecom-swatch-wrapper">
-                   <input type="checkbox" class="ecom-swatch-input" data-filter-type="swatch" data-filter="${filter.key}" value="${val}" id="swatch-${filter.key}-${val}">
-                   <label class="ecom-swatch-text" for="swatch-${filter.key}-${val}">${val}</label>
+                   <input type="checkbox" class="ecom-swatch-input" data-filter-type="swatch" data-filter="${safeKey}" value="${safeVal}" id="${safeId}">
+                   <label class="ecom-swatch-text" for="${safeId}">${safeVal}</label>
                  </div>`;
       }
     });
@@ -1125,19 +1165,22 @@
   }
 
   function renderSliderGroup(filter) {
-    const min = filter.values[0] || 0;
-    const max = filter.values[1] || 10000;
+    const safeKey = escapeHtml(filter.key);
+    const safeLabel = escapeHtml(filter.label);
+    const min = Number.isFinite(Number(filter.values?.[0])) ? Number(filter.values[0]) : 0;
+    const max = Number.isFinite(Number(filter.values?.[1])) ? Number(filter.values[1]) : 10000;
+    const safeCurrency = escapeHtml(CURRENCY_SYMBOL);
     return `
-      <div class="ecom-filter-group ecom-slider-group" data-filter-key="${filter.key}">
-        <strong>${filter.label}</strong>
+      <div class="ecom-filter-group ecom-slider-group" data-filter-key="${safeKey}">
+        <strong>${safeLabel}</strong>
         <div class="price-inputs">
           <div class="price-input-wrapper">
-            <span>$</span>
+            <span>${safeCurrency}</span>
             <input type="number" class="slider-input-min" value="${min}" min="${min}" max="${max}">
           </div>
           <span class="price-separator">-</span>
           <div class="price-input-wrapper">
-            <span>$</span>
+            <span>${safeCurrency}</span>
             <input type="number" class="slider-input-max" value="${max}" min="${min}" max="${max}">
           </div>
         </div>
@@ -1528,6 +1571,12 @@
         if (page === 1 && recommendedProductsCache.length) {
           if (recSection) recSection.style.display = 'block';
           renderProductCards(recGrid || grid, recommendedProductsCache);
+          recommendedProductsCache.forEach((product) => {
+            const trackedId = product.shopifyProductId || product.id;
+            if (trackedId) {
+              publishPixelEvent('ai_recommendation_view', { productId: trackedId });
+            }
+          });
         } else if (recSection) {
           recSection.style.display = 'none';
         }
@@ -1666,6 +1715,7 @@
         // =========================
         if (e.target.classList.contains('add-btn')) {
           e.stopPropagation();
+          if (!variantId || variantId === 'undefined') return;
 
           const button = e.target;
           const originalText = button.textContent;
@@ -1711,37 +1761,37 @@
           return;
         }
 
+        const navigateToProduct = async () => {
+          const trackingPromises = [];
+          if (isRecommended) {
+            trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
+          }
+          // Only log ai_product_view when not navigating; product pages trigger product_viewed via Web Pixel.
+          if (!handle) {
+            trackingPromises.push(publishPixelEvent('ai_product_view', { productId }));
+          }
+          if (trackingPromises.length > 0) {
+            await Promise.all(trackingPromises);
+          }
+
+          if (handle) {
+            window.location.href = `/products/${handle}`;
+          }
+        };
+
         // =========================
         // 🔍 DETAILS BUTTON
         // =========================
         if (e.target.classList.contains('rec-btn')) {
           e.stopPropagation();
-
-          const trackingPromises = [publishPixelEvent('ai_product_view', { productId })];
-          if (isRecommended) {
-            trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
-          }
-          await Promise.all(trackingPromises);
-
-          if (handle) {
-            window.location.href = `/products/${handle}`;
-          }
-
+          await navigateToProduct();
           return;
         }
 
         // =========================
         // 🧭 CARD CLICK
         // =========================
-        const trackingPromises = [publishPixelEvent('ai_product_view', { productId })];
-        if (isRecommended) {
-          trackingPromises.push(publishPixelEvent('ai_recommendation_click', { productId }));
-        }
-        await Promise.all(trackingPromises);
-
-        if (handle) {
-          window.location.href = `/products/${handle}`;
-        }
+        await navigateToProduct();
       });
     });
   });

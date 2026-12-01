@@ -1,7 +1,7 @@
 {
   "name": "ai-tracking-pixel",
   "version": "1.0.0",
-  "main": "dist/main.js",
+  "main": "dist/ai-tracking-pixel.js",
   "license": "UNLICENSED",
   "dependencies": {
     "@shopify/web-pixels-extension": "^2.10.0"
