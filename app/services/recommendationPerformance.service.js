@@ -36,15 +36,18 @@ export async function getRecommendationPerformance(storeId) {
 
   const productIds = Object.keys(productMap);
 
-  const products = await prisma.product.findMany({
-    where: {
-      shopifyProductId: { in: productIds },
-    },
-    select: {
-      shopifyProductId: true,
-      title: true,
-    },
-  });
+  const products = productIds.length
+    ? await prisma.product.findMany({
+        where: {
+          storeId,
+          shopifyProductId: { in: productIds },
+        },
+        select: {
+          shopifyProductId: true,
+          title: true,
+        },
+      })
+    : [];
 
   const productTitleMap = {};
   products.forEach((p) => {
@@ -52,12 +55,12 @@ export async function getRecommendationPerformance(storeId) {
   });
 
   const result = Object.values(productMap).map((p) => {
-    const ctr =
-      p.impressions > 0 ? ((p.clicks / p.impressions) * 100).toFixed(1) : "0";
+    const ctrValue = p.impressions > 0 ? (p.clicks / p.impressions) * 100 : 0;
+    const ctr = p.impressions > 0 ? ctrValue.toFixed(1) : "0";
 
     let performance = "average";
-    if (ctr >= 15) performance = "high";
-    else if (ctr < 5) performance = "low";
+    if (ctrValue >= 15) performance = "high";
+    else if (ctrValue < 5) performance = "low";
 
     return {
       name: productTitleMap[p.productId] || p.productId || "Unknown Product",
